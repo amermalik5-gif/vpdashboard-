@@ -124,7 +124,7 @@ function PeopleList({ title, note, items, onChange }: { title: string; note: str
         {items.map((p, i) => (
           <li key={i} className="flex items-center gap-2">
             <input className="field h-9" aria-label={`${title}: ${p.name}`} value={p.name} maxLength={80} onChange={(e) => at(i, { name: e.target.value })} />
-            <input className="field h-9 font-ui" dir="ltr" lang="en" aria-label={`${p.name}: English`} placeholder="English" value={p.en} maxLength={80} onChange={(e) => at(i, { en: e.target.value })} />
+            <input className="field h-9" dir="ltr" lang="en" aria-label={`${p.name}: English`} placeholder="English" value={p.en} maxLength={80} onChange={(e) => at(i, { en: e.target.value })} />
             <button
               type="button"
               aria-label={`إزالة ${p.name}`}
@@ -149,7 +149,7 @@ function PeopleList({ title, note, items, onChange }: { title: string; note: str
         }}
       >
         <input className="field h-9" placeholder="بالعربية" aria-label={`إضافة إلى ${title}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
-        <input className="field h-9 font-ui" dir="ltr" lang="en" placeholder="English" aria-label={`إضافة إلى ${title} (English)`} value={en} onChange={(e) => setEn(e.target.value)} maxLength={80} />
+        <input className="field h-9" dir="ltr" lang="en" placeholder="English" aria-label={`إضافة إلى ${title} (English)`} value={en} onChange={(e) => setEn(e.target.value)} maxLength={80} />
         <Button type="submit" size="sm" variant="outline" icon={<Plus size={16} aria-hidden />}>
           إضافة
         </Button>
