@@ -1,3 +1,4 @@
+import { toArabicDigits } from './format'
 import { EXPECTATIONS, TASK_STATUSES, type Task, type TaskStatus } from './types'
 
 /* ---------- dates (local, day precision) ---------- */
@@ -50,7 +51,9 @@ export type Status = Exclude<TaskStatus, ''>
 export const isDone = (t: Task) => t.status === 'done' || (!t.status && t.progress >= 100)
 /** «متوقفة»: stopped on someone's direction; neither open nor late. */
 export const isOnHold = (t: Task) => t.status === 'on-hold'
-export const isOpen = (t: Task) => !isDone(t) && !isOnHold(t)
+/** «ملغاة»: dropped for good; neither open nor late, and off the matrix and the timeline. */
+export const isCancelled = (t: Task) => t.status === 'cancelled'
+export const isOpen = (t: Task) => !isDone(t) && !isOnHold(t) && !isCancelled(t)
 /** Ticked «جاهز للإطلاق» and not launched yet (once complete, the star has done its job). */
 export const isReady = (t: Task) => t.ready && isOpen(t)
 /** The status the team chose (what the drop-downs show). An overdue item keeps it, though it counts as «متأخرة». */
@@ -65,6 +68,7 @@ export const STATUS: Record<Status, { name: string; color: string; ink: string }
   late: { name: TASK_STATUSES.late, color: 'var(--status-late)', ink: '#fff' },
   done: { name: TASK_STATUSES.done, color: 'var(--status-done)', ink: '#fff' },
   'on-hold': { name: TASK_STATUSES['on-hold'], color: 'var(--status-on-hold)', ink: '#fff' },
+  cancelled: { name: TASK_STATUSES.cancelled, color: 'var(--status-cancelled)', ink: 'var(--nwc-blue-900)' },
 }
 /** The patch for a new status: complete also fills the progress. */
 export const statusPatch = (status: Status): Partial<Task> => (status === 'done' ? { status, progress: 100 } : { status })
@@ -81,6 +85,27 @@ export const needsReason = (t: Task) => {
   const s = statusOf(t)
   return (s === 'late' || s === 'at-risk') && !t.teamNotes.trim()
 }
+/**
+ * «جاهز للإطلاق» with the coordination still open (24 Nov 2026): a warning only, never a block.
+ * `cc`: not coordinated with Corporate Communication; `pending`: stakeholders not confirmed yet.
+ */
+export function coordIssues(t: Task) {
+  const ready = isReady(t)
+  const cc = ready && !t.ccCoordinated
+  const pending = ready ? t.stakeholders.filter((s) => !s.confirmed).length : 0
+  return { cc, pending, total: t.stakeholders.length, any: cc || pending > 0 }
+}
+/** The warnings in words, for the badges and the message after a save. */
+export function coordWarnings(t: Task): string[] {
+  const c = coordIssues(t)
+  return [
+    ...(c.cc ? ['لم يتم التنسيق مع الاتصال المؤسسي'] : []),
+    ...(c.pending ? [`جهات معنية لم تؤكد: ${toArabicDigits(c.pending)} من ${toArabicDigits(c.total)}`] : []),
+  ]
+}
+/** All the chosen stakeholders confirmed («تم التأكيد مع الجهات المعنية»); false when none were chosen. */
+export const stakeholdersConfirmed = (t: Task) => t.stakeholders.length > 0 && t.stakeholders.every((s) => s.confirmed)
+
 /** The bigger item this one is part of, if it still exists. */
 export const parentOf = (t: Task, byId: Map<string, Task>) => (t.parentId ? byId.get(t.parentId) : undefined)
 export const daysOverdue = (t: Task, now = today()) => Math.max(0, daysBetween(span(t)[1], now))

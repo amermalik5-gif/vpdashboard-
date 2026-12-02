@@ -7,7 +7,7 @@ import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { arabicCheck } from '@/lib/forms'
 import { countItems, fmtDate, fmtTime } from '@/lib/format'
-import { ROLE_NAMES, ROLES, type Option, type Role, type Settings, type UserInfo } from '@/lib/types'
+import { ROLE_NAMES, ROLES, type Option, type Person, type Role, type Settings, type UserInfo } from '@/lib/types'
 
 const slug = (name: string, taken: Option[]) => {
   let base = name
@@ -108,6 +108,56 @@ function StringList({ title, note, items, onChange }: { title: string; note: str
   )
 }
 
+/**
+ * People or offices with their English names (the VP's office page is bilingual): the attendees and
+ * leave list, and the stakeholders (24 Nov 2026).
+ */
+function PeopleList({ title, note, items, onChange }: { title: string; note: string; items: Person[]; onChange: (v: Person[]) => void }) {
+  const [name, setName] = useState('')
+  const [en, setEn] = useState('')
+  const at = (i: number, patch: Partial<Person>) => onChange(items.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+  return (
+    <div>
+      <h4 className="font-medium">{title}</h4>
+      <p className="mb-3 text-xs text-fg-tertiary">{note}</p>
+      <ul className="flex flex-col gap-2">
+        {items.map((p, i) => (
+          <li key={i} className="flex items-center gap-2">
+            <input className="field h-9" aria-label={`${title}: ${p.name}`} value={p.name} maxLength={80} onChange={(e) => at(i, { name: e.target.value })} />
+            <input className="field h-9" dir="ltr" lang="en" aria-label={`${p.name}: English`} placeholder="English" value={p.en} maxLength={80} onChange={(e) => at(i, { en: e.target.value })} />
+            <button
+              type="button"
+              aria-label={`إزالة ${p.name}`}
+              disabled={items.length <= 1}
+              onClick={() => onChange(items.filter((_, j) => j !== i))}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-tertiary hover:bg-danger-50 hover:text-danger-700 disabled:opacity-30"
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <form
+        className="mt-2 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const v = name.trim()
+          if (!v || items.some((p) => p.name === v)) return
+          onChange([...items, { name: v, en: en.trim() }])
+          setName('')
+          setEn('')
+        }}
+      >
+        <input className="field h-9" placeholder="بالعربية" aria-label={`إضافة إلى ${title}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
+        <input className="field h-9" dir="ltr" lang="en" placeholder="English" aria-label={`إضافة إلى ${title} (English)`} value={en} onChange={(e) => setEn(e.target.value)} maxLength={80} />
+        <Button type="submit" size="sm" variant="outline" icon={<Plus size={16} aria-hidden />}>
+          إضافة
+        </Button>
+      </form>
+    </div>
+  )
+}
+
 const blankUser = { name: '', username: '', password: '', role: 'team' as Role }
 
 /**
@@ -146,7 +196,7 @@ function Users() {
         المستخدمون
       </h4>
       <p className="mt-1 max-w-prose text-sm text-fg-secondary">
-        كل من لديه الرابط يرى اللوحة فقط. للتعديل يحتاج الشخص حسابًا هنا، ويظهر اسمه في سجل التعديلات. «نائب الرئيس» يعدّل كل شيء في البنود ويضيف ويحذف ويسحب، و«الفريق» يحدّث حقول الفريق فقط (الجهد والإنجاز والحالة وجاهز للإطلاق وتاريخ البدء والمسؤول)، و«مشرف» يدير أيضًا الحسابات والإعدادات والنسخ الاحتياطي. الحساب المدمج «admin» يبقى دائمًا.
+        كل من لديه الرابط يرى اللوحة فقط. للتعديل يحتاج الشخص حسابًا هنا، ويظهر اسمه في سجل التعديلات. «نائب الرئيس» يعدّل كل شيء في البنود ويضيف ويحذف ويسحب، و«الفريق» يحدّث حقول الفريق فقط (الجهد والإنجاز والحالة وجاهز للإطلاق والتنسيق وتاريخ البدء والمسؤول والروابط)، و«مكتب النائب» يؤكد المواعيد ويسجّل الإجازات من صفحته (بالعربية أو الإنجليزية) ويرى اللوحة للاطلاع فقط، و«مشرف» يدير أيضًا الحسابات والإعدادات والنسخ الاحتياطي. الحساب المدمج «admin» يبقى دائمًا.
       </p>
 
       <div className="mt-4 overflow-x-auto">
@@ -344,6 +394,9 @@ export function AdminPanel() {
         api.saveSettings({
           labels: s.labels.filter((l) => l.name.trim()),
           outputs: [...new Set(s.outputs.map((o) => o.trim()).filter(Boolean))],
+          linkTypes: [...new Set(s.linkTypes.map((o) => o.trim()).filter(Boolean))],
+          stakeholderList: s.stakeholderList.filter((p) => p.name.trim()),
+          people: s.people.filter((p) => p.name.trim()),
         }),
       'حُفظت الإعدادات',
     ).then((r) => {
@@ -362,9 +415,27 @@ export function AdminPanel() {
           />
           <StringList
             title="المخرج النهائي المطلوب"
-            note="الخيارات التي يختار منها نائب الرئيس ما ينتظره من الفريق في كل بند."
+            note="الخيارات التي يختار منها نائب الرئيس ما ينتظره من الفريق في كل بند (منها «عرض حي»: يُعرض على الرئيس من النظام مباشرة)."
             items={s.outputs}
             onChange={(outputs) => setS({ ...s, outputs })}
+          />
+          <StringList
+            title="أنواع روابط المخرجات"
+            note="نوع كل رابط في «روابط المخرجات»: فيديو، عرض تقديمي، أجندة الزيارة، سيناريو…"
+            items={s.linkTypes}
+            onChange={(linkTypes) => setS({ ...s, linkTypes })}
+          />
+          <PeopleList
+            title="الجهات المعنية"
+            note="يختار منها نائب الرئيس أو مكتبه الجهات التي يُنسَّق معها قبل الإطلاق: مكتب الرئيس، الاتصال المؤسسي، مكتب كل نائب للرئيس التنفيذي، القطاعات والإدارات."
+            items={s.stakeholderList}
+            onChange={(stakeholderList) => setS({ ...s, stakeholderList })}
+          />
+          <PeopleList
+            title="الحضور والإجازات"
+            note="من يحضر الإطلاقات، ومن يسجّل مكتب النائب إجازاته: الرئيس، ونوابه، وأبو عبدالمحسن، والمنديل. الاسم الإنجليزي لصفحة مكتب النائب."
+            items={s.people}
+            onChange={(people) => setS({ ...s, people })}
           />
         </div>
         <div className="mt-6 flex items-center gap-3 border-t border-line-subtle pt-4">

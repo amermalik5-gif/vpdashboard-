@@ -7,7 +7,7 @@ import { api } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { countItems, fmtDate, fmtDay, fmtMonth, toArabicDigits } from '@/lib/format'
-import { addDays, isOnHold, isoDate, isOverdue, isReady, itemNumbers, packRows, parseDate, span, STATUS, statusOf, today, weekStart, type Status } from '@/lib/schedule'
+import { addDays, isCancelled, isOnHold, isoDate, isOverdue, isReady, itemNumbers, packRows, parseDate, span, STATUS, statusOf, today, weekStart, type Status } from '@/lib/schedule'
 import { ITEM_KINDS, TASK_STATUSES, type ItemKind, type Task } from '@/lib/types'
 
 type View = 'timeline' | 'calendar'
@@ -104,8 +104,9 @@ export function Timeline() {
   const thisPeriod = year === now.getFullYear() && (scope === 'year' || month.getMonth() === now.getMonth())
   const period = scope === 'year' ? toArabicDigits(year) : `${fmtMonth(month)} ${toArabicDigits(year)}`
 
-  const tasks = state?.tasks ?? []
-  const numbers = useMemo(() => itemNumbers(tasks), [tasks])
+  // «ملغاة»: dropped for good, so off the timeline and the calendar; the numbers stay the board's
+  const tasks = useMemo(() => (state?.tasks ?? []).filter((t) => !isCancelled(t)), [state])
+  const numbers = useMemo(() => itemNumbers(state?.tasks ?? []), [state])
   // only a date the VP set puts an item on the line or the calendar; no estimated days
   const undated = tasks.filter((t) => !t.end).sort((a, b) => numbers.get(a.id)! - numbers.get(b.id)!)
 
@@ -128,7 +129,7 @@ export function Timeline() {
           { key: '__none', name: 'بدون مستوى', color: 'var(--level-none)' },
           { key: '__hold', name: TASK_STATUSES['on-hold'], color: STATUS['on-hold'].color },
         ]
-      : (Object.keys(STATUS) as Status[]).map((k) => ({ key: k, name: STATUS[k].name, color: STATUS[k].color }))
+      : (Object.keys(STATUS) as Status[]).filter((k) => k !== 'cancelled').map((k) => ({ key: k, name: STATUS[k].name, color: STATUS[k].color }))
   // «متوقفة» is grey in both views, so stopped work never reads as planned
   const colorOf = (t: Task) => (isOnHold(t) ? STATUS['on-hold'].color : view === 'calendar' ? calendarColor(t) : STATUS[statusOf(t)].color)
 

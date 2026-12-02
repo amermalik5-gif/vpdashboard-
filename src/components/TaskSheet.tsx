@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ExternalLink, Plus, Trash2, X } from 'lucide-react'
+import { CalendarCheck, ExternalLink, Plus, Stamp, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Sheet } from '@/components/ui/Sheet'
 import { DateInput } from '@/components/DateInput'
+import { ItemLog } from '@/components/ItemLog'
 import { ReadyStar } from '@/components/ReadyStar'
-import { api } from '@/lib/api'
+import { api, type HistoryEntry } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
-import { fmtWhen, fmtTime, toArabicDigits } from '@/lib/format'
+import { fmtDate, fmtDay, fmtWhen, fmtTime, toArabicDigits } from '@/lib/format'
 import { arabicCheck } from '@/lib/forms'
-import { addDays, chosenStatus, isoDate, isReady, itemNumbers, needsReason, parseDate, progressPatch, STATUS, statusOf, statusPatch, today, type Status } from '@/lib/schedule'
-import { EXPECTATIONS, ITEM_KINDS, TASK_STATUSES, type Expectation, type ItemKind, type OutputLink, type Task } from '@/lib/types'
+import { addDays, chosenStatus, coordWarnings, isoDate, isReady, itemNumbers, needsReason, parseDate, progressPatch, STATUS, stakeholdersConfirmed, statusOf, statusPatch, today, type Status } from '@/lib/schedule'
+import { EXPECTATIONS, ITEM_KINDS, PROGRESS_STAGES, TASK_STATUSES, type Expectation, type ItemKind, type OutputLink, type Task } from '@/lib/types'
 
 /** Fields the VP sets (the shaded group); changing one confirms a seeded draft. */
 const VP_FIELDS = ['priority', 'urgency', 'expectation', 'label', 'kind', 'end'] as const
@@ -38,11 +39,17 @@ type Form = Pick<
   | 'sponsor'
   | 'actualEnd'
   | 'parentId'
+  | 'ccCoordinated'
+  | 'stakeholders'
+  | 'attendees'
 >
-const FORM_KEYS = ['title', 'kind', 'label', 'priority', 'urgency', 'expectation', 'effort', 'progress', 'status', 'ready', 'start', 'end', 'owner', 'notes', 'teamNotes', 'outputs', 'links', 'sponsor', 'actualEnd', 'parentId'] as const
+const FORM_KEYS = ['title', 'kind', 'label', 'priority', 'urgency', 'expectation', 'effort', 'progress', 'status', 'ready', 'start', 'end', 'owner', 'notes', 'teamNotes', 'outputs', 'links', 'sponsor', 'actualEnd', 'parentId', 'ccCoordinated', 'stakeholders', 'attendees'] as const
 const pickForm = (t: Task): Form => Object.fromEntries(FORM_KEYS.map((k) => [k, t[k]])) as Form
 /** What is sent: links without an address are dropped. */
-const tidy = (f: Form): Form => ({ ...f, links: f.links.filter((l) => l.url.trim()).map((l) => ({ name: l.name.trim(), url: l.url.trim() })) })
+const tidy = (f: Form): Form => ({ ...f, links: f.links.filter((l) => l.url.trim()).map((l) => ({ ...l, name: l.name.trim(), url: l.url.trim() })) })
+
+/** What an approval note can be about (24 Nov 2026: «تم اعتماد الفيديو من النائب بتاريخ …»). */
+const APPROVED = ['الفيديو', 'العرض', 'الخطة', 'السيناريو', 'الأجندة', 'الخبر', 'التصميم']
 
 const blank = (): Form => ({
   title: '',
@@ -65,10 +72,40 @@ const blank = (): Form => ({
   sponsor: '',
   actualEnd: '',
   parentId: '',
+  ccCoordinated: false,
+  stakeholders: [],
+  attendees: [],
 })
 
-/** «روابط المخرجات»: a name and an address per link; links only, no files. */
-function LinksField({ links, onChange }: { links: OutputLink[]; onChange: (v: OutputLink[]) => void }) {
+/** A row of tick chips (outputs, attendees, stakeholders): a name per chip. */
+function CheckChips({ id, label, hint, options, value, onChange }: { id: string; label: string; hint?: string; options: string[]; value: string[]; onChange: (v: string[]) => void }) {
+  return (
+    <div className="sm:col-span-2">
+      <span id={`${id}-label`} className="field-label">
+        {label}
+      </span>
+      <div role="group" aria-labelledby={`${id}-label`} className="flex flex-wrap gap-2">
+        {options.map((o) => {
+          const on = value.includes(o)
+          return (
+            <label key={o} className={cn('inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors duration-fast', on ? 'border-brand bg-surface font-medium text-brand' : 'border-line-subtle bg-surface/70 text-fg-secondary hover:border-blue-200')}>
+              <input type="checkbox" className="h-4 w-4 accent-[var(--nwc-blue-500)]" checked={on} onChange={(e) => onChange(e.target.checked ? [...value, o] : value.filter((x) => x !== o))} />
+              {o}
+            </label>
+          )
+        })}
+      </div>
+      {hint && <p className="field-hint">{hint}</p>}
+    </div>
+  )
+}
+
+/**
+ * «روابط المخرجات»: the one place for every output of the item (video, presentation, agenda, plan,
+ * script, images, the system's link). Each link has a type, a draft or final tag (24 Nov 2026) and
+ * an optional label; links only, no files.
+ */
+function LinksField({ links, types, onChange }: { links: OutputLink[]; types: string[]; onChange: (v: OutputLink[]) => void }) {
   const at = (i: number, patch: Partial<OutputLink>) => onChange(links.map((l, j) => (j === i ? { ...l, ...patch } : l)))
   return (
     <div className="sm:col-span-2">
@@ -77,21 +114,33 @@ function LinksField({ links, onChange }: { links: OutputLink[]; onChange: (v: Ou
       </span>
       <ul aria-labelledby="t-links-label" className="flex flex-col gap-2">
         {links.map((l, i) => (
-          <li key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_auto] items-center gap-2">
-            <input aria-label={`اسم الرابط ${toArabicDigits(i + 1)}`} className="field h-10" maxLength={120} placeholder="مثال: الفيديو النهائي" value={l.name} onChange={(e) => at(i, { name: e.target.value })} />
+          <li key={i} className="grid grid-cols-2 gap-2 rounded-lg border border-line-subtle bg-neutral-25 p-2 sm:grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)_minmax(0,9rem)]">
+            <select aria-label={`نوع الرابط ${toArabicDigits(i + 1)}`} className="field h-10" value={l.type} onChange={(e) => at(i, { type: e.target.value })}>
+              <option value="">النوع</option>
+              {[...new Set([...types, ...(l.type ? [l.type] : [])])].map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+            <select aria-label={`حالة الرابط ${toArabicDigits(i + 1)}`} className={cn('field h-10 sm:order-3', l.final && 'border-success-500 text-success-700')} value={l.final ? 'final' : 'draft'} onChange={(e) => at(i, { final: e.target.value === 'final' })}>
+              <option value="draft">مسودة</option>
+              <option value="final">نهائي / معتمد</option>
+            </select>
+            <input aria-label={`اسم الرابط ${toArabicDigits(i + 1)}`} className="field col-span-2 h-10 sm:order-2 sm:col-span-1" maxLength={120} placeholder="وصف قصير (اختياري): فيديو الإطلاق v2" value={l.name} onChange={(e) => at(i, { name: e.target.value })} />
+            <span className="col-span-full flex items-center gap-1 sm:order-4">
             <input
               aria-label={`الرابط ${toArabicDigits(i + 1)}`}
               type="url"
               dir="ltr"
               required
-              className="field h-10"
+              className="field h-10 min-w-0 flex-1"
               maxLength={1000}
               placeholder="https://"
               value={l.url}
               onChange={(e) => at(i, { url: e.target.value })}
               {...arabicCheck('اكتب الرابط أو احذف هذا السطر.', 'اكتب الرابط كاملًا، يبدأ بـ https://')}
             />
-            <span className="flex items-center">
               {/^https?:\/\//i.test(l.url) && (
                 <a href={l.url} target="_blank" rel="noopener noreferrer" aria-label={`فتح ${l.name || 'الرابط'}`} title="فتح الرابط" className="rounded p-2 text-brand hover:bg-blue-50">
                   <ExternalLink size={16} aria-hidden />
@@ -105,10 +154,13 @@ function LinksField({ links, onChange }: { links: OutputLink[]; onChange: (v: Ou
         ))}
       </ul>
       {!links.length && <p className="text-sm text-fg-muted">لا روابط بعد.</p>}
-      <Button className="mt-2" size="sm" variant="outline" icon={<Plus size={16} aria-hidden />} onClick={() => onChange([...links, { name: '', url: '' }])}>
+      <Button className="mt-2" size="sm" variant="outline" icon={<Plus size={16} aria-hidden />} onClick={() => onChange([...links, { name: '', url: '', type: '', final: false }])}>
         إضافة رابط
       </Button>
-      <p className="field-hint">رابط لكل مخرج جاهز: فيديو أو عرض أو بريد أو مجلد على Drive. تُضاف الروابط فقط، لا الملفات.</p>
+      <p className="field-hint">
+        كل مخرجات البند هنا: الفيديو والعرض والخبر والأجندة والخطة والسيناريو والصور ورابط النظام. كل رابط «مسودة» حتى يُعتمد فيصبح «نهائي / معتمد». تُضاف الروابط فقط
+        (Google Drive مثلًا)، لا الملفات. في الإطلاقات بحضور الرئيس: أضف الأجندة والخطة أو السيناريو، لا الفيديو وحده.
+      </p>
     </div>
   )
 }
@@ -142,14 +194,30 @@ function Group({ title, note, tone, disabled, children }: { title: string; note:
   )
 }
 
+/** The values a new item starts with, for the warning after adding one. */
+const blankTask: Task = {
+  ...blank(),
+  id: '',
+  category: '',
+  draft: false,
+  position: 0,
+  createdAt: 0,
+  updatedAt: 0,
+  updatedBy: '',
+  confirmations: [],
+  officeNotes: '',
+}
+
 /** Drawer to add or edit one task: one form for every field (the booklet's Sheet). */
 export function TaskSheet() {
-  const { state, editing, closeTask, canEdit, canEditAll, run, labels } = useBoardCtx()
+  const { state, editing, closeTask, canEdit, canEditAll, run, labels, toast } = useBoardCtx()
   const tasks = useMemo(() => state?.tasks ?? [], [state?.tasks])
   const task = editing.id ? tasks.find((t) => t.id === editing.id) : undefined
   const numbers = useMemo(() => itemNumbers(tasks), [tasks])
   // the earlier notes and directions (signed-in accounts)
-  const [history, setHistory] = useState<Awaited<ReturnType<typeof api.history>> | null>(null)
+  const [history, setHistory] = useState<HistoryEntry[] | null>(null)
+  // «ملاحظة اعتماد» (24 Nov 2026): what was approved, and the day (today unless changed)
+  const [approval, setApproval] = useState<{ what: string; day: string } | null>(null)
   useEffect(() => {
     setHistory(null)
     if (!editing.open || !task || !canEdit) return
@@ -176,6 +244,7 @@ export function TaskSheet() {
   useEffect(() => {
     if (!editing.open) return
     setConfirmDelete(false)
+    setApproval(null)
     if (!task) {
       loaded.current = null
       return setF(blank())
@@ -202,8 +271,16 @@ export function TaskSheet() {
       const vpChanged = VP_FIELDS.some((k) => k in patch)
       if (task.draft && (confirm || vpChanged)) patch.draft = false
       const done = patch.draft === false ? 'حُفظ واعتُمد' : 'حُفظت التعديلات'
-      ok = Object.keys(patch).length ? await run(() => api.updateTask(task.id, patch), done) : true
-    } else ok = await run(() => api.addTask(tidy(f)), 'أُضيف إلى القائمة')
+      // ready for launch with the coordination still open: it saves, and says so (never a block)
+      const warn = coordWarnings({ ...task, ...next })
+      const warnNow = warn.length > 0 && coordWarnings(task).length === 0
+      ok = Object.keys(patch).length ? await run(() => api.updateTask(task.id, patch), warnNow ? undefined : done) : true
+      if (ok && warnNow && Object.keys(patch).length) toast(`${done}. تنبيه: ${warn.join('، ')}.`, 'warn', 6000)
+    } else {
+      const warn = coordWarnings({ ...blankTask, ...tidy(f) })
+      ok = await run(() => api.addTask(tidy(f)), warn.length ? undefined : 'أُضيف إلى القائمة')
+      if (ok && warn.length) toast(`أُضيف إلى القائمة. تنبيه: ${warn.join('، ')}.`, 'warn', 6000)
+    }
     setSaving(false)
     if (ok) closeTask()
   }
@@ -230,6 +307,18 @@ export function TaskSheet() {
   const hasParts = !!task && tasks.some((t) => t.parentId === task.id)
   const mains = tasks.filter((t) => !t.parentId && t.id !== task?.id).sort((a, b) => numbers.get(a.id)! - numbers.get(b.id)!)
   const outputChoices = [...new Set([...(state?.settings.outputs ?? []), ...f.outputs])]
+  const peopleChoices = [...new Set([...(state?.settings.people ?? []).map((p) => p.name), ...f.attendees])]
+  const stakeholderChoices = [...new Set([...(state?.settings.stakeholderList ?? []).map((p) => p.name), ...f.stakeholders.map((x) => x.name)])]
+  const coordWarn = coordWarnings(current)
+  // «تأكيد الموعد»: what the VP's office confirmed (shown here; confirmed on the office's page)
+  const confirmations = task && f.end === task.end ? task.confirmations : []
+  const insertApproval = () => {
+    if (!approval) return
+    const d = parseDate(approval.day) ?? today()
+    const note = `تم اعتماد ${approval.what} من النائب بتاريخ ${fmtDate(d)}`
+    set('teamNotes', f.teamNotes.trim() ? `${note}\n${f.teamNotes}` : note)
+    setApproval(null)
+  }
   const known = (k: 'owner' | 'sponsor') => [...new Set(tasks.map((t) => t[k].trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar'))
 
   return (
@@ -302,10 +391,26 @@ export function TaskSheet() {
           <Scale id="t-u" label="مستوى الاستعجال (طارئة)" hint="١٠ = طارئة جدًا" value={f.urgency} min={0} max={10} onChange={(v) => set('urgency', v)} />
           <div>
             <label htmlFor="t-end" className="field-label">
-              التاريخ المحدد
+              تاريخ الإطلاق المخطط
             </label>
             <DateInput id="t-end" look="field" value={f.end} disabled={!canEdit || !canEditAll} onChange={(v) => set('end', v)} />
-            {derivedEnd ? <p className="field-hint">غير محدد: تقديريًا {fmtWhen(derivedEnd)}</p> : <p className="field-hint">يوم الفعالية أو الإطلاق.</p>}
+            {derivedEnd ? (
+              <p className="field-hint">غير محدد: تقديريًا {fmtWhen(derivedEnd)}</p>
+            ) : (
+              <p className="field-hint">اليوم الذي يخطط له نائب الرئيس. يوم الإطلاق الحقيقي يُكتب في «تاريخ الإطلاق الفعلي».</p>
+            )}
+            {f.end && (
+              <p className={cn('mt-1.5 flex items-start gap-1.5 text-xs', confirmations.length ? 'text-success-700' : 'text-fg-tertiary')}>
+                <CalendarCheck size={14} aria-hidden className="mt-px shrink-0" />
+                <span>
+                  {confirmations.length === 0
+                    ? task && task.end && f.end !== task.end
+                      ? 'تاريخ جديد: يؤكده مكتب النائب من جديد.'
+                      : 'لم يؤكد مكتب النائب الموعد بعد.'
+                    : confirmations.map((c, i) => `${i === 0 ? 'التأكيد الأول' : 'التأكيد الثاني'}: ${c.by}، ${fmtDay(new Date(c.at))}`).join('؛ ')}
+                </span>
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="t-exp" className="field-label">
@@ -347,6 +452,21 @@ export function TaskSheet() {
             </div>
             <p className="field-hint">ما ينتظره نائب الرئيس من الفريق بالضبط. يحدده نائب الرئيس.</p>
           </div>
+          <CheckChips id="t-attendees" label="الحضور" options={peopleChoices} value={f.attendees} onChange={(v) => set('attendees', v)} hint="من يحضر الإطلاق أو الفعالية. يحددها نائب الرئيس أو مكتبه." />
+          <CheckChips
+            id="t-stakeholders"
+            label="الجهات المعنية"
+            options={stakeholderChoices}
+            value={f.stakeholders.map((x) => x.name)}
+            onChange={(v) => set('stakeholders', v.map((name) => f.stakeholders.find((x) => x.name === name) ?? { name, confirmed: false }))}
+            hint="الجهات التي يُنسَّق معها قبل الإطلاق. يختارها نائب الرئيس أو مكتبه، ويؤكد الفريق كل جهة في «التنسيق قبل الإطلاق»."
+          />
+          {task?.officeNotes && (
+            <div className="sm:col-span-2">
+              <p className="field-label">ملاحظات مكتب النائب</p>
+              <p className="whitespace-pre-wrap rounded-lg border border-line-subtle bg-surface px-3 py-2 text-sm">{task.officeNotes}</p>
+            </div>
+          )}
           <div className="sm:col-span-2">
             <label htmlFor="t-notes" className="field-label">
               توجيهات نائب الرئيس
@@ -358,7 +478,25 @@ export function TaskSheet() {
 
         <Group tone="team" title="يحدّثها الفريق" note="الجهد يحدد حجم الفقاعة، والحالة تحدد اللون في المصفوفة والخط الزمني.">
           <Scale id="t-e" label="الجهد" hint="١٠ = مثل اليوم الرقمي" value={f.effort} min={1} max={10} onChange={(v) => set('effort', v)} />
-          <Scale id="t-pr" label="نسبة الإنجاز" value={f.progress} min={0} max={100} step={5} suffix="٪" onChange={(v) => setF((x) => ({ ...x, ...progressPatch(x as Task, v ?? 0) }))} />
+          <div>
+            <Scale id="t-pr" label="نسبة الإنجاز" value={f.progress} min={0} max={100} step={5} suffix="٪" onChange={(v) => setF((x) => ({ ...x, ...progressPatch(x as Task, v ?? 0) }))} />
+            <div role="group" aria-label="مراحل الإنجاز" className="mt-2 flex flex-wrap gap-1.5">
+              {PROGRESS_STAGES.map((st) => (
+                <button
+                  key={st.pct}
+                  type="button"
+                  aria-pressed={f.progress === st.pct}
+                  onClick={() => setF((x) => ({ ...x, ...progressPatch(x as Task, st.pct) }))}
+                  className={cn(
+                    'rounded-full border px-2.5 py-1 text-2xs font-medium transition-colors duration-fast',
+                    f.progress === st.pct ? 'border-brand bg-brand text-white' : 'border-line-subtle bg-surface text-fg-secondary hover:border-blue-200 hover:text-brand',
+                  )}
+                >
+                  {st.name} <span className="tabular">{toArabicDigits(st.pct)}٪</span>
+                </button>
+              ))}
+            </div>
+          </div>
           <div>
             <label htmlFor="t-status" className="field-label flex items-center gap-1.5">
               الحالة
@@ -394,9 +532,94 @@ export function TaskSheet() {
             </label>
           </div>
           <div className="sm:col-span-2">
-            <label htmlFor="t-team-notes" className="field-label">
-              ملاحظات الفريق
-            </label>
+            <p id="t-coord-label" className="field-label">
+              التنسيق قبل الإطلاق
+            </p>
+            <div role="group" aria-labelledby="t-coord-label" className="flex flex-col gap-2 rounded-lg border border-line-subtle p-3">
+              <label className="flex cursor-pointer items-center gap-3 text-sm">
+                <input type="checkbox" className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--nwc-blue-500)]" checked={f.ccCoordinated} onChange={(e) => set('ccCoordinated', e.target.checked)} />
+                تم التنسيق مع الاتصال المؤسسي
+              </label>
+              <label className="flex items-center gap-3 text-sm">
+                <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--nwc-blue-500)]" checked={stakeholdersConfirmed(current)} readOnly disabled aria-describedby="t-coord-auto" />
+                <span>
+                  تم التأكيد مع الجهات المعنية
+                  <span id="t-coord-auto" className="block text-xs text-fg-tertiary">
+                    {f.stakeholders.length ? 'تُعلَّم وحدها حين تؤكد كل الجهات أدناه.' : 'لم تُحدَّد جهات معنية لهذا البند.'}
+                  </span>
+                </span>
+              </label>
+              {f.stakeholders.length > 0 && (
+                <ul aria-label="تأكيد الجهات المعنية" className="ms-8 flex flex-col gap-1.5">
+                  {f.stakeholders.map((x, i) => (
+                    <li key={x.name}>
+                      <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--nwc-blue-500)]"
+                          checked={x.confirmed}
+                          onChange={(e) => set('stakeholders', f.stakeholders.map((y, j) => (j === i ? { ...y, confirmed: e.target.checked } : y)))}
+                        />
+                        <span className={cn(x.confirmed && 'text-success-700')}>
+                          {x.name}
+                          {x.confirmed && ' (أكدت)'}
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {coordWarn.length > 0 && (
+                <p role="status" className="flex items-start gap-1.5 rounded-md bg-warning-50 px-2.5 py-2 text-xs font-medium text-warning-800">
+                  <TriangleAlert size={14} aria-hidden className="mt-px shrink-0" />
+                  <span>تنبيه، لا يمنع الحفظ: {coordWarn.join('، ')}.</span>
+                </p>
+              )}
+            </div>
+            <p className="field-hint">تنبيه فقط: يمكن دائمًا تعليم «جاهز للإطلاق»، ويظهر تنبيه على البند حتى يكتمل التنسيق. يُسجَّل من علّم كل خانة ومتى.</p>
+          </div>
+          <div className="sm:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="t-team-notes" className="field-label">
+                ملاحظات الفريق
+              </label>
+              {!approval && (
+                <Button size="sm" variant="ghost" className="-mt-1.5" icon={<Stamp size={16} aria-hidden />} onClick={() => setApproval({ what: APPROVED[0], day: isoDate(today()) })}>
+                  ملاحظة اعتماد
+                </Button>
+              )}
+            </div>
+            {approval && (
+              <div role="group" aria-label="ملاحظة اعتماد" className="mb-2 flex flex-wrap items-end gap-2 rounded-lg border border-blue-100 bg-brand-soft p-2.5">
+                <div>
+                  <label htmlFor="t-approved-what" className="mb-1 block text-xs text-fg-secondary">
+                    ما الذي اعتُمد
+                  </label>
+                  <select id="t-approved-what" className="field h-10" value={approval.what} onChange={(e) => setApproval({ ...approval, what: e.target.value })}>
+                    {APPROVED.map((w) => (
+                      <option key={w} value={w}>
+                        {w}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="t-approved-day" className="mb-1 block text-xs text-fg-secondary">
+                    بتاريخ
+                  </label>
+                  <DateInput id="t-approved-day" look="field" value={approval.day} onChange={(v) => setApproval({ ...approval, day: v })} />
+                </div>
+                <Button size="sm" onClick={insertApproval}>
+                  إدراج الملاحظة
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setApproval(null)}>
+                  إلغاء
+                </Button>
+                <p className="w-full text-xs text-fg-tertiary">
+                  تُضاف في أول ملاحظات الفريق: «تم اعتماد {approval.what} من النائب بتاريخ {fmtDate(parseDate(approval.day) ?? today())}»، ثم احفظ.
+                </p>
+              </div>
+            )}
             <textarea
               id="t-team-notes"
               rows={3}
@@ -476,7 +699,7 @@ export function TaskSheet() {
             <DateInput id="t-actual" look="field" value={f.actualEnd} disabled={!canEdit} onChange={(v) => set('actualEnd', v)} />
             <p className="field-hint">يوم الإطلاق الحقيقي. التاريخ الذي حدده نائب الرئيس لا يتغيّر.</p>
           </div>
-          <LinksField links={f.links} onChange={(v) => set('links', v)} />
+          <LinksField links={f.links} types={state?.settings.linkTypes ?? []} onChange={(v) => set('links', v)} />
         </Group>
 
         {task && (
@@ -486,21 +709,7 @@ export function TaskSheet() {
         )}
         </fieldset>
 
-        {task && history && history.length > 0 && (
-          <details className="rounded-xl border border-line-subtle bg-surface p-4">
-            <summary className="cursor-pointer text-sm font-medium">سجل الملاحظات والتوجيهات ({toArabicDigits(history.length)})</summary>
-            <ol className="mt-3 flex flex-col gap-3">
-              {history.map((h, i) => (
-                <li key={i} className={cn('border-s-2 ps-3', h.field === 'notes' ? 'border-brand' : 'border-line-subtle')}>
-                  <p className="text-xs text-fg-tertiary">
-                    <span className="font-medium text-fg-secondary">{h.field === 'notes' ? 'توجيه نائب الرئيس' : 'ملاحظة الفريق'}</span>، {h.by}، {fmtTime(h.at)}
-                  </p>
-                  <p className="mt-0.5 whitespace-pre-wrap text-sm text-fg-primary">{h.text || <span className="text-fg-muted">(مُسحت)</span>}</p>
-                </li>
-              ))}
-            </ol>
-          </details>
-        )}
+        {task && history && history.length > 0 && <ItemLog entries={history} />}
 
         {!canEdit || gone ? (
           <div className="sticky bottom-0 -mx-5 flex flex-wrap items-center gap-3 border-t border-line-subtle bg-page px-5 py-4 md:-mx-8 md:px-8">
