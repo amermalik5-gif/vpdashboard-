@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Eye, LogIn, LogOut, ShieldCheck, UserRound } from 'lucide-react'
+import { CalendarCheck, Eye, LogIn, LogOut, ShieldCheck, UserRound } from 'lucide-react'
 import logoWhite from '@/assets/brand/logos/logo-white-horizontal-ar.svg'
 import logoColor from '@/assets/brand/logos/logo-colorful-horizontal-ar.svg'
 import { cn } from '@/lib/cn'
@@ -83,6 +83,19 @@ export function Header({ onSignIn, onSignOut }: { onSignIn: () => void; onSignOu
                 </a>
               </li>
             ))}
+            {/* the VP's office page (24 Nov 2026), for signed-in accounts */}
+            {user && (
+              <li>
+                <a
+                  href="/office"
+                  className="group relative inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-white/85 transition-colors duration-fast hover:text-white"
+                >
+                  <CalendarCheck size={15} aria-hidden />
+                  تأكيد المواعيد
+                  <span aria-hidden className="absolute inset-x-3 bottom-1 h-0.5 origin-center scale-x-0 rounded-full bg-current transition-transform duration-base group-hover:scale-x-100" />
+                </a>
+              </li>
+            )}
           </ul>
         </nav>
 

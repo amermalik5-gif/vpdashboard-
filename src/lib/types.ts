@@ -15,7 +15,7 @@ export const ITEM_KINDS: Record<Exclude<ItemKind, ''>, string> = {
 }
 
 /** Where the item stands, set by the team ('' = worked out from the progress). */
-export type TaskStatus = '' | 'not-started' | 'on-track' | 'at-risk' | 'late' | 'done' | 'on-hold'
+export type TaskStatus = '' | 'not-started' | 'on-track' | 'at-risk' | 'late' | 'done' | 'on-hold' | 'cancelled'
 export const TASK_STATUSES: Record<Exclude<TaskStatus, ''>, string> = {
   'not-started': 'لم تبدأ',
   'on-track': 'على المسار',
@@ -24,12 +24,63 @@ export const TASK_STATUSES: Record<Exclude<TaskStatus, ''>, string> = {
   done: 'مكتملة',
   // stopped on someone's direction (18 Nov 2026): never turns red, not counted as open
   'on-hold': 'متوقفة',
+  // dropped for good (24 Nov 2026): grey, not open, hidden from the list by default
+  cancelled: 'ملغاة',
 }
 
-/** A link to something the team delivered (a video, a presentation, an email, a Drive folder). */
+/**
+ * A link to something the team delivered (a video, a presentation, an agenda, a Drive folder).
+ * 24 Nov 2026: each link has a type and is a draft until it is final (approved).
+ */
 export interface OutputLink {
+  /** optional short label, e.g. «فيديو الإطلاق v2» */
   name: string
   url: string
+  /** «النوع», from Settings.linkTypes ('' = not set, links added before 24 Nov 2026) */
+  type: string
+  /** «نهائي / معتمد»; false = «مسودة» */
+  final: boolean
+}
+
+/** «الجهات المعنية»: chosen by the VP or his office; the team ticks each one once it confirms. */
+export interface Stakeholder {
+  name: string
+  confirmed: boolean
+}
+
+/** «تأكيد الموعد»: the VP's office confirms the planned date, twice (a first and a second confirmation). */
+export interface Confirmation {
+  by: string
+  at: number
+  /** the planned date that was confirmed */
+  date: string
+}
+
+/** A person on the lists of attendees and of leave (the President, the deputies…), in Arabic and English. */
+export interface Person {
+  name: string
+  en: string
+}
+
+export type AvailabilityKind = 'leave' | 'busy' | 'available'
+export const AVAILABILITY_KINDS: Record<AvailabilityKind, { ar: string; en: string }> = {
+  leave: { ar: 'إجازة', en: 'Leave' },
+  busy: { ar: 'غير متاح (ارتباط أو سفر)', en: 'Unavailable (commitment or travel)' },
+  available: { ar: 'متاح', en: 'Available' },
+}
+
+/** A leave or an availability of one person (24 Nov 2026), entered by the VP's office. */
+export interface Availability {
+  id: string
+  /** a name from Settings.people */
+  person: string
+  kind: AvailabilityKind
+  from: string
+  to: string
+  note: string
+  createdAt: number
+  updatedAt: number
+  updatedBy: string
 }
 
 export interface Task {
@@ -69,6 +120,16 @@ export interface Task {
   actualEnd: string
   /** «جزء من»: the bigger item this one is part of ('' = a main item); one level only */
   parentId: string
+  /** «تم التنسيق مع الاتصال المؤسسي» (24 Nov 2026) */
+  ccCoordinated: boolean
+  /** «الجهات المعنية» and whether each one confirmed */
+  stakeholders: Stakeholder[]
+  /** «الحضور»: who attends (the President, deputies…), from Settings.people */
+  attendees: string[]
+  /** «تأكيد الموعد»: up to two confirmations of the planned date; a new date clears them */
+  confirmations: Confirmation[]
+  /** «ملاحظات مكتب النائب»: the office's latest note on the appointment */
+  officeNotes: string
   /** Seeded row still waiting for the VP to confirm the values */
   draft: boolean
   /** Place in the list (1, 2, 3…): the item's number, changed by dragging it in the list */
@@ -103,11 +164,17 @@ export interface Settings {
   eventTypes: Option[]
   /** the choices of «المخرج النهائي المطلوب» */
   outputs: string[]
+  /** the types of «روابط المخرجات» (فيديو، أجندة الزيارة، سيناريو…) */
+  linkTypes: string[]
+  /** the choices of «الجهات المعنية» */
+  stakeholderList: Person[]
+  /** the people who attend and whose leave the office enters (the President, the deputies…) */
+  people: Person[]
 }
 
 export interface AuditEntry {
   id: number
-  entity: 'task' | 'event' | 'settings'
+  entity: 'task' | 'event' | 'settings' | 'availability'
   entityId: string
   entityTitle: string
   action: 'create' | 'update' | 'delete' | 'restore'
@@ -119,17 +186,37 @@ export interface AuditEntry {
 }
 
 /**
- * Three levels (5 Nov 2026): the VP changes anything on the board; the team only the fields in
+ * The levels (5 Nov 2026): the VP changes anything on the board; the team only the fields in
  * «يحدّثها الفريق»; the admin also runs accounts, settings, backups and the change log.
+ * 24 Nov 2026: «مكتب النائب» (the VP's assistants) confirms appointments and enters leave, on its own page.
  */
-export type Role = 'vp' | 'team' | 'admin'
-export const ROLES: Record<Role, string> = { vp: 'نائب الرئيس (كل البنود)', team: 'الفريق (حقول الفريق فقط)', admin: 'مشرف' }
+export type Role = 'vp' | 'team' | 'office' | 'admin'
+export const ROLES: Record<Role, string> = { vp: 'نائب الرئيس (كل البنود)', team: 'الفريق (حقول الفريق فقط)', office: 'مكتب النائب (تأكيد المواعيد)', admin: 'مشرف' }
 /** The short names, for sentences («تغيّرت صلاحية «سارة» إلى «الفريق»»). */
-export const ROLE_NAMES: Record<Role, string> = { vp: 'نائب الرئيس', team: 'الفريق', admin: 'مشرف' }
+export const ROLE_NAMES: Record<Role, string> = { vp: 'نائب الرئيس', team: 'الفريق', office: 'مكتب النائب', admin: 'مشرف' }
 /** What a team account may change: the «يحدّثها الفريق» part of an item. */
-export const TEAM_FIELDS = ['effort', 'progress', 'status', 'ready', 'start', 'owner', 'teamNotes', 'links', 'sponsor', 'actualEnd', 'parentId'] as const
+export const TEAM_FIELDS = ['effort', 'progress', 'status', 'ready', 'start', 'owner', 'teamNotes', 'links', 'sponsor', 'actualEnd', 'parentId', 'ccCoordinated', 'stakeholders'] as const
+/** What the VP's office may change: the appointment (and it confirms it, see `confirms`). */
+export const OFFICE_FIELDS = ['end', 'attendees', 'stakeholders', 'officeNotes', 'ccCoordinated'] as const
+/** Why an account can't make a change, by level. */
+export const ROLE_LIMITS: Record<'team' | 'office', string> = {
+  team: 'حساب الفريق يحدّث حقول الفريق فقط: الجهد ونسبة الإنجاز والحالة وجاهز للإطلاق والتنسيق وتأكيد الجهات المعنية وملاحظات الفريق والمسؤول والراعي وجزء من وتاريخ البدء وروابط المخرجات وتاريخ الإطلاق الفعلي.',
+  office: 'حساب مكتب النائب يؤكد المواعيد فقط: تاريخ الإطلاق المخطط والحضور والجهات المعنية والتنسيق وملاحظات المكتب.',
+}
 /** May change every field, add, delete, drag and confirm the VP's values. */
 export const editsAll = (role: Role | undefined | null) => role === 'vp' || role === 'admin'
+/** May confirm appointments and enter leave: the VP's office, the VP and the admin. */
+export const confirms = (role: Role | undefined | null) => role === 'office' || editsAll(role)
+/** May choose an item's attendees and stakeholders. */
+export const choosesStakeholders = confirms
+
+/** «نسبة الإنجاز» stages the team agreed on (24 Nov 2026): a button for each in the form. */
+export const PROGRESS_STAGES: { pct: number; name: string }[] = [
+  { pct: 20, name: 'جمع المتطلبات' },
+  { pct: 50, name: 'تسليم النسخة الأولى' },
+  { pct: 90, name: 'اعتماد أبو ريان' },
+  { pct: 100, name: 'اعتماد أبو عبدالمحسن (مكتملة)' },
+]
 
 /** A personal account (the password never leaves the server). */
 export interface UserInfo {
@@ -150,6 +237,8 @@ export interface BoardState {
   /** who is signed in; null = a visitor, who can only view */
   user: { name: string; role: Role } | null
   isAdmin: boolean
+  /** leave and availability (signed-in accounts only: the President's leave isn't for every visitor) */
+  availability: Availability[]
   version: number
 }
 
@@ -185,10 +274,14 @@ export const TASK_FIELDS = [
   'sponsor',
   'actualEnd',
   'parentId',
+  'ccCoordinated',
+  'stakeholders',
+  'attendees',
+  'officeNotes',
   'draft',
 ] as const
-/** Fields added on 18 Nov 2026: optional when an item is created (they start empty). */
-export type NewFields = 'teamNotes' | 'outputs' | 'links' | 'sponsor' | 'actualEnd' | 'parentId'
+/** Fields added on 18 and 24 Nov 2026: optional when an item is created (they start empty). */
+export type NewFields = 'teamNotes' | 'outputs' | 'links' | 'sponsor' | 'actualEnd' | 'parentId' | 'ccCoordinated' | 'stakeholders' | 'attendees' | 'confirmations' | 'officeNotes'
 export const EVENT_FIELDS = ['name', 'date', 'type', 'notes', 'draft'] as const
 
 export const FIELD_NAMES: Record<string, string> = {
@@ -204,7 +297,7 @@ export const FIELD_NAMES: Record<string, string> = {
   status: 'الحالة',
   ready: 'جاهز للإطلاق',
   start: 'تاريخ البدء',
-  end: 'التاريخ',
+  end: 'تاريخ الإطلاق المخطط',
   owner: 'المسؤول',
   notes: 'توجيهات نائب الرئيس',
   teamNotes: 'ملاحظات الفريق',
@@ -213,6 +306,11 @@ export const FIELD_NAMES: Record<string, string> = {
   sponsor: 'الراعي (المدير العام)',
   actualEnd: 'تاريخ الإطلاق الفعلي',
   parentId: 'جزء من',
+  ccCoordinated: 'التنسيق مع الاتصال المؤسسي',
+  stakeholders: 'الجهات المعنية',
+  attendees: 'الحضور',
+  confirmations: 'تأكيد الموعد',
+  officeNotes: 'ملاحظات مكتب النائب',
   draft: 'التأكيد',
   position: 'الترتيب',
   name: 'الاسم',
@@ -222,4 +320,7 @@ export const FIELD_NAMES: Record<string, string> = {
   labels: 'قائمة المستويات',
   categories: 'قائمة الفئات',
   eventTypes: 'أنواع الفعاليات',
+  linkTypes: 'أنواع الروابط',
+  stakeholderList: 'قائمة الجهات المعنية',
+  people: 'قائمة الحضور والإجازات',
 }

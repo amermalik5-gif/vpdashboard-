@@ -2,7 +2,7 @@ import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { AuditEntry, EventItem, NewFields, OutputLink, Role, Settings, Task, UserInfo } from '../src/lib/types.ts'
+import type { AuditEntry, Availability, Confirmation, EventItem, NewFields, OutputLink, Role, Settings, Stakeholder, Task, UserInfo } from '../src/lib/types.ts'
 import { AWARD_TITLES, AWARDS_OCT31, realItems, SAMPLE_TITLES, seed } from './seed.ts'
 
 const FILE = process.env.DATABASE_PATH ?? (process.env.NODE_ENV === 'production' ? '/data/vp.db' : './data/vp.db')
@@ -19,7 +19,13 @@ db.exec(`
     start TEXT NOT NULL DEFAULT '', "end" TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
     draft INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT '',
     team_notes TEXT NOT NULL DEFAULT '', outputs TEXT NOT NULL DEFAULT '[]', links TEXT NOT NULL DEFAULT '[]', sponsor TEXT NOT NULL DEFAULT '',
-    actual_end TEXT NOT NULL DEFAULT '', parent_id TEXT NOT NULL DEFAULT ''
+    actual_end TEXT NOT NULL DEFAULT '', parent_id TEXT NOT NULL DEFAULT '',
+    cc_coordinated INTEGER NOT NULL DEFAULT 0, stakeholders TEXT NOT NULL DEFAULT '[]', attendees TEXT NOT NULL DEFAULT '[]',
+    confirmations TEXT NOT NULL DEFAULT '[]', office_notes TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS availability (
+    id TEXT PRIMARY KEY, person TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'leave', "from" TEXT NOT NULL, "to" TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT ''
   );
   CREATE TABLE IF NOT EXISTS events (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, date TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
@@ -57,6 +63,12 @@ for (const [c, def] of [
   ['sponsor', "TEXT NOT NULL DEFAULT ''"],
   ['actual_end', "TEXT NOT NULL DEFAULT ''"],
   ['parent_id', "TEXT NOT NULL DEFAULT ''"],
+  // 24 Nov 2026 weekly review: coordination checks, attendees, the office's confirmations and notes
+  ['cc_coordinated', 'INTEGER NOT NULL DEFAULT 0'],
+  ['stakeholders', "TEXT NOT NULL DEFAULT '[]'"],
+  ['attendees', "TEXT NOT NULL DEFAULT '[]'"],
+  ['confirmations', "TEXT NOT NULL DEFAULT '[]'"],
+  ['office_notes', "TEXT NOT NULL DEFAULT ''"],
 ])
   if (!cols.includes(c)) db.exec(`ALTER TABLE tasks ADD COLUMN ${c} ${def}`)
 
@@ -90,10 +102,16 @@ const toTask = (r: Row): Task => ({
   notes: r.notes as string,
   teamNotes: (r.team_notes ?? '') as string,
   outputs: list<string>(r.outputs),
-  links: list<OutputLink>(r.links),
+  // links from before 24 Nov 2026 have no type and count as drafts
+  links: list<Partial<OutputLink>>(r.links).map((l) => ({ name: l.name ?? '', url: l.url ?? '', type: l.type ?? '', final: !!l.final })),
   sponsor: (r.sponsor ?? '') as string,
   actualEnd: (r.actual_end ?? '') as string,
   parentId: (r.parent_id ?? '') as string,
+  ccCoordinated: !!r.cc_coordinated,
+  stakeholders: list<Stakeholder>(r.stakeholders).map((x) => ({ name: x.name ?? '', confirmed: !!x.confirmed })),
+  attendees: list<string>(r.attendees),
+  confirmations: list<Confirmation>(r.confirmations),
+  officeNotes: (r.office_notes ?? '') as string,
   draft: !!r.draft,
   position: r.position as number,
   createdAt: r.created_at as number,
@@ -128,7 +146,7 @@ const toAudit = (r: Row): AuditEntry => ({
 })
 
 /* ---------- tasks ---------- */
-const COLS: Record<string, string> = { end: '"end"', teamNotes: 'team_notes', actualEnd: 'actual_end', parentId: 'parent_id' }
+const COLS: Record<string, string> = { end: '"end"', teamNotes: 'team_notes', actualEnd: 'actual_end', parentId: 'parent_id', ccCoordinated: 'cc_coordinated', officeNotes: 'office_notes' }
 const col = (k: string) => COLS[k] ?? k
 const sqlValue = (v: unknown) => (typeof v === 'boolean' ? Number(v) : Array.isArray(v) ? JSON.stringify(v) : v)
 
@@ -158,8 +176,8 @@ export function insertTask(
   // a new item goes to the end of the list
   const position = t.position ?? (db.prepare('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM tasks').get() as { p: number }).p
   db.prepare(
-    `INSERT INTO tasks (id,title,kind,category,label,priority,urgency,expectation,effort,progress,status,ready,start,"end",owner,notes,team_notes,outputs,links,sponsor,actual_end,parent_id,draft,position,created_at,updated_at,updated_by)
-     VALUES (@id,@title,@kind,@category,@label,@priority,@urgency,@expectation,@effort,@progress,@status,@ready,@start,@end,@owner,@notes,@team_notes,@outputs,@links,@sponsor,@actual_end,@parent_id,@draft,@position,@created_at,@updated_at,@updated_by)`,
+    `INSERT INTO tasks (id,title,kind,category,label,priority,urgency,expectation,effort,progress,status,ready,start,"end",owner,notes,team_notes,outputs,links,sponsor,actual_end,parent_id,cc_coordinated,stakeholders,attendees,confirmations,office_notes,draft,position,created_at,updated_at,updated_by)
+     VALUES (@id,@title,@kind,@category,@label,@priority,@urgency,@expectation,@effort,@progress,@status,@ready,@start,@end,@owner,@notes,@team_notes,@outputs,@links,@sponsor,@actual_end,@parent_id,@cc_coordinated,@stakeholders,@attendees,@confirmations,@office_notes,@draft,@position,@created_at,@updated_at,@updated_by)`,
   ).run({
     id,
     title: t.title,
@@ -183,6 +201,11 @@ export function insertTask(
     sponsor: t.sponsor ?? '',
     actual_end: t.actualEnd ?? '',
     parent_id: t.parentId ?? '',
+    cc_coordinated: Number(!!t.ccCoordinated),
+    stakeholders: JSON.stringify(t.stakeholders ?? []),
+    attendees: JSON.stringify(t.attendees ?? []),
+    confirmations: JSON.stringify(t.confirmations ?? []),
+    office_notes: t.officeNotes ?? '',
     draft: Number(t.draft),
     position,
     created_at: t.createdAt ?? now,
@@ -235,6 +258,41 @@ export function insertEvent(e: Omit<EventItem, 'id' | 'createdAt' | 'updatedAt' 
   return getEvent(id)!
 }
 
+/* ---------- leave and availability (24 Nov 2026) ---------- */
+const toAvailability = (r: Row): Availability => ({
+  id: r.id as string,
+  person: r.person as string,
+  kind: r.kind as Availability['kind'],
+  from: r.from as string,
+  to: r.to as string,
+  note: r.note as string,
+  createdAt: r.created_at as number,
+  updatedAt: r.updated_at as number,
+  updatedBy: r.updated_by as string,
+})
+export const listAvailability = (): Availability[] => (db.prepare('SELECT * FROM availability ORDER BY "from", "to", created_at').all() as Row[]).map(toAvailability)
+export const getAvailability = (id: string): Availability | undefined => {
+  const r = db.prepare('SELECT * FROM availability WHERE id = ?').get(id) as Row | undefined
+  return r && toAvailability(r)
+}
+export function insertAvailability(a: Omit<Availability, 'id' | 'createdAt' | 'updatedAt' | 'updatedBy'> & { id?: string; createdAt?: number; updatedAt?: number; updatedBy?: string }, by: string): Availability {
+  const now = Date.now()
+  const id = a.id ?? randomUUID()
+  db.prepare('INSERT INTO availability (id, person, kind, "from", "to", note, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    id,
+    a.person,
+    a.kind,
+    a.from,
+    a.to,
+    a.note,
+    a.createdAt ?? now,
+    a.updatedAt ?? now,
+    a.updatedBy ?? by,
+  )
+  return getAvailability(id)!
+}
+export const deleteAvailability = (id: string) => db.prepare('DELETE FROM availability WHERE id = ?').run(id)
+
 /* ---------- settings ---------- */
 export const DEFAULT_SETTINGS: Settings = {
   weeklyCapacity: 8,
@@ -256,8 +314,26 @@ export const DEFAULT_SETTINGS: Settings = {
     'الإعلانات',
     'أخرى',
   ],
-  // «المخرج النهائي المطلوب» (18 Nov 2026); the admin can change the list
-  outputs: ['فيديو', 'عرض تقديمي', 'خبر', 'مقال', 'حملة بريد إلكتروني', 'حفل أو فعالية حضورية', 'فعالية عن بُعد (Webex)', 'أخرى'],
+  // «المخرج النهائي المطلوب» (18 Nov 2026); the admin can change the list. «عرض حي» (24 Nov 2026):
+  // shown to the President from the live system, with no video or slides
+  outputs: ['فيديو', 'عرض تقديمي', 'عرض حي', 'خبر', 'مقال', 'حملة بريد إلكتروني', 'حفل أو فعالية حضورية', 'فعالية عن بُعد (Webex)', 'أخرى'],
+  // the types of «روابط المخرجات» (24 Nov 2026)
+  linkTypes: ['فيديو', 'عرض تقديمي', 'خبر/إعلان', 'أجندة الزيارة', 'خطة الزيارة', 'سيناريو', 'صور', 'رابط النظام', 'أخرى'],
+  // «الجهات المعنية»: a first list, to be completed from Abu Rayan's checklist (one entry per EVP office)
+  stakeholderList: [
+    { name: 'مكتب الرئيس', en: "President's office" },
+    { name: 'الاتصال المؤسسي', en: 'Corporate Communication' },
+    { name: 'مكاتب نواب الرئيس التنفيذي', en: 'EVP offices' },
+    { name: 'القطاع الأوسط', en: 'Central Sector' },
+    { name: 'إدارة الأصول', en: 'Asset Management' },
+  ],
+  // who attends, and whose leave the VP's office enters
+  people: [
+    { name: 'الرئيس التنفيذي', en: 'The President (CEO)' },
+    { name: 'نواب الرئيس التنفيذي', en: 'The EVPs (deputies)' },
+    { name: 'أبو عبدالمحسن', en: 'Abu Abdulmohsen (VP)' },
+    { name: 'المنديل', en: 'Al-Mandeel (EVP)' },
+  ],
   eventTypes: [
     { id: 'award', name: 'جائزة' },
     { id: 'certification', name: 'شهادة' },
@@ -293,12 +369,16 @@ export function audit(e: Omit<AuditEntry, 'id' | 'at'>) {
 export const listAudit = (limit: number): AuditEntry[] =>
   (db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT ?').all(limit) as Row[]).map(toAudit)
 export const allAudit = (): AuditEntry[] => (db.prepare('SELECT * FROM audit ORDER BY id').all() as Row[]).map(toAudit)
-/** The notes and directions of one item, newest first: kept, never just overwritten. */
-export const notesHistory = (taskId: string): AuditEntry[] =>
+/**
+ * The log of one item, newest first: its notes and directions (kept, never just overwritten), and
+ * since 24 Nov 2026 its appointment (dates, confirmations, attendees) and coordination checks.
+ */
+export const HISTORY_FIELDS = ['notes', 'teamNotes', 'officeNotes', 'end', 'actualEnd', 'confirmations', 'attendees', 'ccCoordinated', 'stakeholders'] as const
+export const itemHistory = (taskId: string): AuditEntry[] =>
   (
     db
-      .prepare("SELECT * FROM audit WHERE entity = 'task' AND entity_id = ? AND field IN ('notes', 'teamNotes') ORDER BY id DESC LIMIT 50")
-      .all(taskId) as Row[]
+      .prepare(`SELECT * FROM audit WHERE entity = 'task' AND entity_id = ? AND field IN (${HISTORY_FIELDS.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 100`)
+      .all(taskId, ...HISTORY_FIELDS) as Row[]
   ).map(toAudit)
 export const getAudit = (id: number): AuditEntry | undefined => {
   const r = db.prepare('SELECT * FROM audit WHERE id = ?').get(id) as Row | undefined
@@ -397,6 +477,18 @@ migrate('awards-oct31', () => {
     db.prepare("UPDATE tasks SET label = 'ceo' WHERE id = ?").run(t.id)
     audit({ entity: 'task', entityId: t.id, entityTitle: t.title, action: 'update', field: 'label', old: t.label, new: 'ceo', by: 'النظام' })
   }
+})
+
+// 24 Nov 2026: «عرض حي» joins the outputs list the admin saved (the default list already has it)
+migrate('outputs-live-demo', () => {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'outputs'").get() as { value: string } | undefined
+  if (!row) return
+  const old = JSON.parse(row.value) as string[]
+  if (old.includes('عرض حي')) return
+  const at = old.indexOf('عرض تقديمي')
+  const next = at >= 0 ? [...old.slice(0, at + 1), 'عرض حي', ...old.slice(at + 1)] : [...old, 'عرض حي']
+  setSetting('outputs', next)
+  audit({ entity: 'settings', entityId: 'outputs', entityTitle: 'الإعدادات', action: 'update', field: 'outputs', old, new: next, by: 'النظام' })
 })
 
 // items get a place in the list that can be changed by dragging; start from the order they were added

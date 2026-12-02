@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useBoard, type Conn } from './api'
-import { editsAll, type AuditEntry, type BoardState, type Option, type Task } from './types'
+import { confirms, editsAll, type AuditEntry, type BoardState, type Option, type Task } from './types'
 
 interface Toast {
   id: number
   text: string
-  tone: 'ok' | 'error'
+  /** warn: a non-blocking warning (e.g. «جاهز للإطلاق» before the coordination is done) */
+  tone: 'ok' | 'warn' | 'error'
 }
 
 interface BoardApi {
@@ -14,8 +15,10 @@ interface BoardApi {
   conn: Conn
   /** the signed-in account; null for a visitor */
   user: BoardState['user']
-  /** signed in: may update at least the team's fields (visitors only view) */
+  /** signed in: may update at least the team's fields (visitors and the VP's office only view the board) */
   canEdit: boolean
+  /** the VP's office, the VP or the admin: confirms appointments, enters leave, chooses attendees and stakeholders */
+  canConfirm: boolean
   /** the VP or the admin: every field, adding, deleting, dragging and confirming drafts */
   canEditAll: boolean
   isAdmin: boolean
@@ -85,7 +88,8 @@ export function BoardProvider({ children }: { children: ReactNode }) {
       audit,
       conn,
       user: state?.user ?? null,
-      canEdit: !!state?.user,
+      canEdit: !!state?.user && state.user.role !== 'office',
+      canConfirm: confirms(state?.user?.role),
       canEditAll: editsAll(state?.user?.role),
       isAdmin: state?.user?.role === 'admin',
       refresh,

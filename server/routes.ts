@@ -1,8 +1,33 @@
 import { Router, type Request, type Response } from 'express'
-import { editsAll, EXPECTATIONS, EVENT_FIELDS, FIELD_NAMES, ITEM_KINDS, ROLES, TASK_FIELDS, TASK_STATUSES, TEAM_FIELDS, type Role, type EventItem, type Option, type Settings, type Task } from '../src/lib/types.ts'
+import {
+  AVAILABILITY_KINDS,
+  choosesStakeholders,
+  confirms,
+  editsAll,
+  EXPECTATIONS,
+  EVENT_FIELDS,
+  FIELD_NAMES,
+  ITEM_KINDS,
+  OFFICE_FIELDS,
+  ROLE_LIMITS,
+  ROLES,
+  TASK_FIELDS,
+  TASK_STATUSES,
+  TEAM_FIELDS,
+  type Availability,
+  type AvailabilityKind,
+  type Confirmation,
+  type EventItem,
+  type Option,
+  type Person,
+  type Role,
+  type Settings,
+  type Stakeholder,
+  type Task,
+} from '../src/lib/types.ts'
 import * as store from './db.ts'
 import { snapshot } from './backup.ts'
-import { ADMIN_NAME, ADMIN_USERNAME, checkPassword, currentUser, endSession, hashPassword, rateLimit, requireAdmin, requireEditor, requireVP, startSession, upgradeSession, verifyPassword } from './auth.ts'
+import { ADMIN_NAME, ADMIN_USERNAME, checkPassword, currentUser, endSession, hashPassword, rateLimit, requireAdmin, requireConfirmer, requireEditor, requireVP, startSession, upgradeSession, verifyPassword } from './auth.ts'
 import { riyadhDay, riyadhTime } from './time.ts'
 
 /* ---------- live updates (Server-Sent Events) ---------- */
@@ -71,7 +96,25 @@ function cleanTaskField(k: (typeof TASK_FIELDS)[number], v: unknown): unknown {
       return str(v, 40, k)
     case 'notes':
     case 'teamNotes':
+    case 'officeNotes':
       return str(v, 2000, k)
+    case 'ccCoordinated':
+      return !!v
+    case 'attendees':
+      return names(v, 30, k)
+    case 'stakeholders': {
+      if (v == null) return []
+      if (!Array.isArray(v) || v.length > 40) throw new Invalid('الجهات المعنية: قائمة غير صالحة.')
+      const seen = new Set<string>()
+      const out: Stakeholder[] = []
+      for (const x of v) {
+        const name = str((x as Stakeholder)?.name, 80, k)
+        if (!name || seen.has(name)) continue
+        seen.add(name)
+        out.push({ name, confirmed: !!(x as Stakeholder)?.confirmed })
+      }
+      return out
+    }
     case 'sponsor':
       return str(v, 80, k)
     case 'actualEnd':
@@ -81,11 +124,8 @@ function cleanTaskField(k: (typeof TASK_FIELDS)[number], v: unknown): unknown {
       if (s && !/^[\w-]+$/.test(s)) throw new Invalid('جزء من: بند غير معروف.')
       return s
     }
-    case 'outputs': {
-      if (v == null) return []
-      if (!Array.isArray(v) || v.length > 20) throw new Invalid('المخرج النهائي المطلوب: قائمة غير صالحة.')
-      return [...new Set(v.map((x) => str(x, 80, k)).filter(Boolean))]
-    }
+    case 'outputs':
+      return names(v, 20, k)
     case 'links':
       return cleanLinks(v)
     case 'priority':
@@ -109,10 +149,20 @@ function cleanTaskField(k: (typeof TASK_FIELDS)[number], v: unknown): unknown {
   }
 }
 
-/** «روابط المخرجات»: up to 20 links, each a web address (http or https) with an optional name. */
+/** A list of names (outputs, attendees): no blanks, no repeats. */
+function names(v: unknown, max: number, field: string) {
+  if (v == null) return []
+  if (!Array.isArray(v) || v.length > max) throw new Invalid(`${shown(field)}: قائمة غير صالحة.`)
+  return [...new Set(v.map((x) => str(x, 80, field)).filter(Boolean))]
+}
+
+/**
+ * «روابط المخرجات»: up to 30 links, each a web address (http or https) with a type, a draft or
+ * final tag, and an optional short label (24 Nov 2026).
+ */
 function cleanLinks(v: unknown) {
   if (v == null) return []
-  if (!Array.isArray(v) || v.length > 20) throw new Invalid('روابط المخرجات: قائمة غير صالحة (٢٠ رابطًا على الأكثر).')
+  if (!Array.isArray(v) || v.length > 30) throw new Invalid('روابط المخرجات: قائمة غير صالحة (٣٠ رابطًا على الأكثر).')
   return v.map((l) => {
     const raw = str((l as { url?: unknown })?.url, 1000, 'links')
     let url: URL
@@ -122,8 +172,9 @@ function cleanLinks(v: unknown) {
       throw new Invalid(`روابط المخرجات: «${raw.slice(0, 60)}» ليس رابطًا. اكتب الرابط كاملًا يبدأ بـ https://`)
     }
     if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Invalid('روابط المخرجات: يُقبل رابط يبدأ بـ https:// أو http:// فقط.')
-    const name = str((l as { name?: unknown })?.name, 120, 'links') || url.hostname
-    return { name, url: url.href }
+    const name = str((l as { name?: unknown })?.name, 120, 'links')
+    const type = str((l as { type?: unknown })?.type, 40, 'links')
+    return { name, url: url.href, type, final: !!(l as { final?: unknown })?.final }
   })
 }
 
@@ -194,7 +245,16 @@ const writes = rateLimit(120, 60_000, 'تعديلات كثيرة خلال دقي
 
 api.get('/state', (req, res) => {
   const u = currentUser(req)
-  res.json({ tasks: store.listTasks(), events: store.listEvents(), settings: store.getSettings(), user: u && { name: u.name, role: u.role }, isAdmin: u?.role === 'admin', version })
+  res.json({
+    tasks: store.listTasks(),
+    events: store.listEvents(),
+    settings: store.getSettings(),
+    user: u && { name: u.name, role: u.role },
+    isAdmin: u?.role === 'admin',
+    // leave isn't for every visitor with the link
+    availability: u ? store.listAvailability() : [],
+    version,
+  })
 })
 
 api.get('/stream', (req, res) => {
@@ -221,6 +281,7 @@ api.get('/backup', requireAdmin, (_req, res) => {
     settings: store.getSettings(),
     tasks: store.listTasks(),
     events: store.listEvents(),
+    availability: store.listAvailability(),
     audit: store.allAudit(),
   }
   res.set('Content-Disposition', `attachment; filename="vp-dashboard-backup-${stamp()}.json"`)
@@ -237,7 +298,7 @@ const csvCell = (v: unknown) => {
 api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
   const { labels } = store.getSettings()
   const labelName = (id: string) => labels.find((l) => l.id === id)?.name ?? id
-  const head = ['المهمة / الفعالية', 'النوع', 'الفئة', 'المستوى', 'درجة الأهمية', 'مستوى الاستعجال', 'المدة المتوقعة', 'الجهد', 'نسبة الإنجاز', 'الحالة', 'جاهز للإطلاق', 'تاريخ البدء', 'التاريخ', 'تاريخ الإطلاق الفعلي', 'المسؤول', 'الراعي (المدير العام)', 'جزء من', 'المخرج النهائي المطلوب', 'توجيهات نائب الرئيس', 'ملاحظات الفريق', 'روابط المخرجات', 'بانتظار التأكيد', 'آخر تعديل بواسطة', 'آخر تعديل (بتوقيت الرياض)']
+  const head = ['المهمة / الفعالية', 'النوع', 'الفئة', 'المستوى', 'درجة الأهمية', 'مستوى الاستعجال', 'المدة المتوقعة', 'الجهد', 'نسبة الإنجاز', 'الحالة', 'جاهز للإطلاق', 'تاريخ البدء', 'التاريخ', 'تاريخ الإطلاق الفعلي', 'المسؤول', 'الراعي (المدير العام)', 'جزء من', 'المخرج النهائي المطلوب', 'توجيهات نائب الرئيس', 'ملاحظات الفريق', 'روابط المخرجات', 'التنسيق مع الاتصال المؤسسي', 'الجهات المعنية', 'الحضور', 'تأكيد الموعد', 'ملاحظات مكتب النائب', 'بانتظار التأكيد', 'آخر تعديل بواسطة', 'آخر تعديل (بتوقيت الرياض)']
   const all = store.listTasks()
   const titleOf = (id: string) => all.find((x) => x.id === id)?.title ?? ''
   const rows = all.map((t) => [
@@ -261,7 +322,12 @@ api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
     t.outputs.join('، '),
     t.notes,
     t.teamNotes,
-    t.links.map((l) => `${l.name}: ${l.url}`).join('\n'),
+    t.links.map((l) => `${[l.type, l.name, l.final ? 'نهائي' : 'مسودة'].filter(Boolean).join('، ')}: ${l.url}`).join('\n'),
+    t.ccCoordinated ? 'نعم' : 'لا',
+    t.stakeholders.map((x) => `${x.name} (${x.confirmed ? 'أكدت' : 'لم تؤكد'})`).join('، '),
+    t.attendees.join('، '),
+    t.confirmations.length ? `${t.confirmations.length} من ٢` : '',
+    t.officeNotes,
     t.draft ? 'نعم' : 'لا',
     t.updatedBy,
     riyadhTime(t.updatedAt),
@@ -272,13 +338,24 @@ api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
   res.type('text/csv; charset=utf-8').send(csv)
 })
 
+/** The confirmations kept in a backup (at most two, each with who, when and the date confirmed). */
+function cleanConfirmations(v: unknown): Confirmation[] {
+  if (!Array.isArray(v)) return []
+  return v.slice(0, 2).flatMap((c) => {
+    const x = c as Partial<Confirmation>
+    const d = typeof x?.date === 'string' && DATE.test(x.date) && realDay(x.date) ? x.date : ''
+    if (!d || typeof x.at !== 'number' || !Number.isFinite(x.at)) return []
+    return [{ by: typeof x.by === 'string' ? x.by.trim().slice(0, 60) : '', at: x.at, date: d }]
+  })
+}
+
 /* restore a full JSON backup (admin): a safety copy first, then replace everything in one go */
 api.post(
   '/backup/restore',
   requireAdmin,
   handle((req, res) => {
     const by = editor(req)
-    const b = req.body as { app?: unknown; format?: unknown; tasks?: unknown; events?: unknown; settings?: Partial<Settings> }
+    const b = req.body as { app?: unknown; format?: unknown; tasks?: unknown; events?: unknown; availability?: unknown; settings?: Partial<Settings> }
     if (!b || b.app !== 'vp-dashboard' || b.format !== 1 || !Array.isArray(b.tasks) || !Array.isArray(b.events) || !b.settings)
       throw new Invalid('هذا الملف ليس نسخة احتياطية من هذه اللوحة.')
     if (b.tasks.length > 2000 || b.events.length > 2000) throw new Invalid('الملف أكبر من المتوقع.')
@@ -300,7 +377,22 @@ api.post(
       const t = pick(raw, TASK_FIELDS, cleanTaskField) as Task
       if (!t.title) throw new Invalid('مهمة بلا عنوان في الملف.')
       const r = raw as Record<string, unknown>
-      return { ...t, id: unique(r.id), createdAt: num(r.createdAt), updatedAt: num(r.updatedAt), updatedBy: who(r.updatedBy), position: typeof r.position === 'number' && Number.isFinite(r.position) ? Math.round(r.position) : undefined, progress: t.progress ?? 0, draft: !!t.draft }
+      return {
+        ...t,
+        id: unique(r.id),
+        createdAt: num(r.createdAt),
+        updatedAt: num(r.updatedAt),
+        updatedBy: who(r.updatedBy),
+        position: typeof r.position === 'number' && Number.isFinite(r.position) ? Math.round(r.position) : undefined,
+        progress: t.progress ?? 0,
+        draft: !!t.draft,
+        confirmations: cleanConfirmations(r.confirmations),
+      }
+    })
+    // backups made before 24 Nov 2026 have no leave entries
+    const availability = (Array.isArray(b.availability) ? b.availability : []).slice(0, 2000).map((raw) => {
+      const r = raw as Record<string, unknown>
+      return { ...cleanAvailability(raw, null), id: unique(r.id), createdAt: num(r.createdAt), updatedAt: num(r.updatedAt), updatedBy: who(r.updatedBy) }
     })
     const events = b.events.map((raw) => {
       const e = pick(raw, EVENT_FIELDS, cleanEventField) as EventItem
@@ -316,6 +408,10 @@ api.post(
       categories: Array.isArray(st.categories) ? [...new Set(st.categories.map((c) => str(c, 80, 'الفئة')).filter(Boolean))] : [],
       // backups made before 18 Nov 2026 have no outputs list: keep the default
       ...(Array.isArray(st.outputs) ? { outputs: [...new Set(st.outputs.map((c) => str(c, 80, 'المخرجات')).filter(Boolean))] } : {}),
+      // and none of the lists added on 24 Nov 2026
+      ...(Array.isArray(st.linkTypes) ? { linkTypes: cleanNames(st.linkTypes, 'أنواع الروابط') } : {}),
+      ...(Array.isArray(st.stakeholderList) ? { stakeholderList: cleanPeople(st.stakeholderList, 'قائمة الجهات المعنية') } : {}),
+      ...(Array.isArray(st.people) ? { people: cleanPeople(st.people, 'قائمة الحضور والإجازات') } : {}),
     }
     // «جزء من» must point to a main item in the same file
     const byId = new Map(tasks.map((t) => [t.id, t]))
@@ -324,18 +420,20 @@ api.post(
     store.db.transaction(() => {
       store.db.prepare('DELETE FROM tasks').run()
       store.db.prepare('DELETE FROM events').run()
+      store.db.prepare('DELETE FROM availability').run()
+      for (const a of availability) store.insertAvailability(a, by)
       for (const t of tasks)
         store.insertTask(
-          { id: t.id, createdAt: t.createdAt, title: t.title, kind: t.kind ?? '', category: t.category ?? '', label: t.label ?? '', priority: t.priority ?? null, urgency: t.urgency ?? null, expectation: t.expectation ?? '', effort: t.effort ?? null, progress: t.progress, status: t.status ?? '', ready: !!t.ready, start: t.start ?? '', end: t.end ?? '', owner: t.owner ?? '', notes: t.notes ?? '', teamNotes: t.teamNotes ?? '', outputs: t.outputs ?? [], links: t.links ?? [], sponsor: t.sponsor ?? '', actualEnd: t.actualEnd ?? '', parentId: t.parentId ?? '', draft: t.draft, position: t.position, updatedAt: t.updatedAt, updatedBy: t.updatedBy },
+          { id: t.id, createdAt: t.createdAt, title: t.title, kind: t.kind ?? '', category: t.category ?? '', label: t.label ?? '', priority: t.priority ?? null, urgency: t.urgency ?? null, expectation: t.expectation ?? '', effort: t.effort ?? null, progress: t.progress, status: t.status ?? '', ready: !!t.ready, start: t.start ?? '', end: t.end ?? '', owner: t.owner ?? '', notes: t.notes ?? '', teamNotes: t.teamNotes ?? '', outputs: t.outputs ?? [], links: t.links ?? [], sponsor: t.sponsor ?? '', actualEnd: t.actualEnd ?? '', parentId: t.parentId ?? '', ccCoordinated: !!t.ccCoordinated, stakeholders: t.stakeholders ?? [], attendees: t.attendees ?? [], confirmations: t.confirmations, officeNotes: t.officeNotes ?? '', draft: t.draft, position: t.position, updatedAt: t.updatedAt, updatedBy: t.updatedBy },
           by,
         )
       // events from backups made before events and tasks were merged become items of type «فعالية»
       for (const e of events)
         store.insertTask({ id: e.id, createdAt: e.createdAt, title: e.name, kind: 'event', category: '', label: '', priority: null, urgency: null, expectation: '', effort: null, progress: 0, start: '', end: e.date ?? '', owner: '', notes: e.notes ?? '', draft: e.draft, updatedAt: e.updatedAt, updatedBy: e.updatedBy }, by)
       for (const [k, v] of Object.entries(settings)) store.setSetting(k as keyof Settings, v)
-      store.audit({ entity: 'settings', entityId: 'backup', entityTitle: 'استرجاع نسخة احتياطية', action: 'restore', field: '', old: null, new: { tasks: tasks.length, events: events.length }, by })
+      store.audit({ entity: 'settings', entityId: 'backup', entityTitle: 'استرجاع نسخة احتياطية', action: 'restore', field: '', old: null, new: { tasks: tasks.length, events: events.length, availability: availability.length }, by })
     })()
-    console.log(`[backup] restored ${tasks.length} tasks and ${events.length} events; previous data kept at ${safety}`)
+    console.log(`[backup] restored ${tasks.length} tasks, ${events.length} events and ${availability.length} leave entries; previous data kept at ${safety}`)
     changed()
     res.json({ ok: true, tasks: tasks.length, events: events.length })
   }),
@@ -374,6 +472,10 @@ api.post(
         sponsor: f.sponsor ?? '',
         actualEnd: f.actualEnd ?? '',
         parentId: f.parentId ?? '',
+        ccCoordinated: !!f.ccCoordinated,
+        stakeholders: f.stakeholders ?? [],
+        attendees: f.attendees ?? [],
+        officeNotes: f.officeNotes ?? '',
         draft: false,
       },
       by,
@@ -395,11 +497,23 @@ api.patch(
     const f = pick(req.body, TASK_FIELDS, cleanTaskField) as Record<string, unknown>
     const diff: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(f)) if (!same(v, before[k as keyof Task])) diff[k] = v
-    const all = editsAll(currentUser(req)?.role)
-    // a team account updates the «يحدّثها الفريق» part only
-    if (!all && Object.keys(diff).some((k) => !(TEAM_FIELDS as readonly string[]).includes(k)))
-      return res.status(403).json({ error: 'حساب الفريق يحدّث حقول الفريق فقط: الجهد ونسبة الإنجاز والحالة وجاهز للإطلاق وملاحظات الفريق والمسؤول والراعي وجزء من وتاريخ البدء وروابط المخرجات وتاريخ الإطلاق الفعلي.' })
+    const role = currentUser(req)?.role
+    const all = editsAll(role)
+    // a team account updates the «يحدّثها الفريق» part only, the VP's office the appointment only
+    if (!all) {
+      const limit = role === 'office' ? 'office' : 'team'
+      const allowed: readonly string[] = limit === 'office' ? OFFICE_FIELDS : TEAM_FIELDS
+      if (Object.keys(diff).some((k) => !allowed.includes(k))) return res.status(403).json({ error: ROLE_LIMITS[limit] })
+    }
+    // the stakeholders are chosen by the VP or his office; the team only ticks those that confirmed
+    if ('stakeholders' in diff && !choosesStakeholders(role)) {
+      const was = before.stakeholders.map((x) => x.name)
+      const now = (diff.stakeholders as Stakeholder[]).map((x) => x.name)
+      if (!same(was, now)) throw new Invalid('الجهات المعنية يختارها نائب الرئيس أو مكتبه. يستطيع الفريق تأكيد كل جهة فقط.')
+    }
     if ('parentId' in diff) checkParent(before.id, diff.parentId)
+    // a new planned date needs confirming again
+    if ('end' in diff && before.confirmations.length) diff.confirmations = []
     // «بانتظار تأكيد نائب الرئيس» clears when the VP's own values are set, or the VP or the admin confirms
     if (diff.draft === false && !all && !VP_FIELDS.some((k) => k in diff)) delete diff.draft
     if (Object.keys(diff).length) {
@@ -414,11 +528,94 @@ api.patch(
   }),
 )
 
-/* the earlier notes and directions of one item (18 Nov 2026: updates are kept, never lost) */
+/*
+ * The log of one item (18 Nov 2026: updates are kept, never lost): notes and directions, and since
+ * 24 Nov 2026 the appointment (planned date, confirmations, attendees) and the coordination checks.
+ */
 api.get('/tasks/:id/history', requireEditor, (req, res) => {
   if (!store.getTask(req.params.id)) return res.status(404).json({ error: 'لم تعد هذه المهمة موجودة.' })
-  res.json(store.notesHistory(req.params.id).map((e) => ({ field: e.field, text: typeof e.new === 'string' ? e.new : '', by: e.by, at: e.at })))
+  res.json(store.itemHistory(req.params.id).map((e) => ({ field: e.field, old: e.old, new: e.new, by: e.by, at: e.at })))
 })
+
+/*
+ * «تأكيد الموعد» (24 Nov 2026): the VP's office confirms the planned date, a first and a second time.
+ * `undo` takes back the latest confirmation. Each one goes into the item's log.
+ */
+api.post(
+  '/tasks/:id/confirm',
+  requireConfirmer,
+  writes,
+  handle((req, res) => {
+    const by = editor(req)
+    const before = store.getTask(req.params.id)
+    if (!before) return res.status(404).json({ error: 'لم تعد هذه المهمة موجودة.' })
+    const undo = !!req.body?.undo
+    let next: Confirmation[]
+    if (undo) {
+      if (!before.confirmations.length) throw new Invalid('هذا الموعد غير مؤكد بعد.')
+      next = before.confirmations.slice(0, -1)
+    } else {
+      if (!before.end) throw new Invalid('لا يوجد تاريخ إطلاق مخطط لتأكيده. حدّد التاريخ أولًا.')
+      if (before.confirmations.length >= 2) throw new Invalid('أُكّد هذا الموعد مرتين بالفعل.')
+      next = [...before.confirmations, { by, at: Date.now(), date: before.end }]
+    }
+    store.db.transaction(() => {
+      store.updateRow('tasks', before.id, { confirmations: next }, by)
+      store.audit({ entity: 'task', entityId: before.id, entityTitle: before.title, action: 'update', field: 'confirmations', old: before.confirmations, new: next, by })
+    })()
+    changed()
+    res.json(store.getTask(before.id))
+  }),
+)
+
+/* ---------- leave and availability (24 Nov 2026): entered by the VP's office, seen by signed-in accounts ---------- */
+/** One leave or availability entry. `people`: the names allowed (null when restoring a backup). */
+function cleanAvailability(body: unknown, people: Person[] | null) {
+  if (!body || typeof body !== 'object') throw new Invalid('طلب غير صالح.')
+  const b = body as Record<string, unknown>
+  const person = str(b.person, 80, 'الشخص')
+  if (!person) throw new Invalid('اختر الشخص.')
+  if (people && !people.some((p) => p.name === person)) throw new Invalid(`«${person}» ليس في قائمة الحضور والإجازات. يضيفه المشرف من الإعدادات.`)
+  const kind = str(b.kind, 20, 'النوع') as AvailabilityKind
+  if (!(kind in AVAILABILITY_KINDS)) throw new Invalid('نوع غير معروف.')
+  const from = date(b.from, 'من')
+  const to = date(b.to, 'إلى') || from
+  if (!from) throw new Invalid('اختر تاريخ البداية.')
+  if (to < from) throw new Invalid('تاريخ النهاية قبل تاريخ البداية.')
+  return { person, kind, from, to, note: str(b.note, 500, 'ملاحظة') }
+}
+
+api.get('/availability', requireEditor, (_req, res) => res.json(store.listAvailability()))
+
+api.post(
+  '/availability',
+  requireConfirmer,
+  writes,
+  handle((req, res) => {
+    const by = editor(req)
+    const a = store.insertAvailability(cleanAvailability(req.body, store.getSettings().people), by)
+    store.audit({ entity: 'availability', entityId: a.id, entityTitle: a.person, action: 'create', field: '', old: null, new: a, by })
+    changed()
+    res.status(201).json(a)
+  }),
+)
+
+api.delete(
+  '/availability/:id',
+  requireConfirmer,
+  writes,
+  handle((req, res) => {
+    const by = editor(req)
+    const before = store.getAvailability(req.params.id)
+    if (!before) return res.status(404).json({ error: 'لم يعد هذا القيد موجودًا.' })
+    store.db.transaction(() => {
+      store.deleteAvailability(before.id)
+      store.audit({ entity: 'availability', entityId: before.id, entityTitle: before.person, action: 'delete', field: '', old: before, new: null, by })
+    })()
+    changed()
+    res.status(204).end()
+  }),
+)
 
 /* drag an item to another place in the list: any signed-in account, like any other edit */
 api.post(
@@ -530,6 +727,29 @@ const cleanOptions = (v: unknown, field: string): Option[] => {
   })
 }
 
+/** A settings list of names (outputs, link types): at least one, no blanks, no repeats. */
+const cleanNames = (v: unknown, field: string): string[] => {
+  if (!Array.isArray(v) || !v.length || v.length > 40) throw new Invalid(`${field}: قائمة غير صالحة.`)
+  const out = [...new Set(v.map((c) => str(c, 80, field)).filter(Boolean))]
+  if (!out.length) throw new Invalid(`${field}: أضف عنصرًا واحدًا على الأقل.`)
+  return out
+}
+/** A list of people or offices, each with its English name (the VP's office page is bilingual). */
+const cleanPeople = (v: unknown, field: string): Person[] => {
+  if (!Array.isArray(v) || !v.length || v.length > 60) throw new Invalid(`${field}: قائمة غير صالحة.`)
+  const seen = new Set<string>()
+  const out: Person[] = []
+  for (const x of v) {
+    const name = str((x as Person)?.name, 80, field)
+    if (!name) continue
+    if (seen.has(name)) throw new Invalid(`${field}: «${name}» مكرر.`)
+    seen.add(name)
+    out.push({ name, en: str((x as Person)?.en, 80, field) })
+  }
+  if (!out.length) throw new Invalid(`${field}: أضف عنصرًا واحدًا على الأقل.`)
+  return out
+}
+
 api.put(
   '/settings',
   requireAdmin,
@@ -545,10 +765,10 @@ api.put(
       if (!Array.isArray(body.categories) || body.categories.length > 40) throw new Invalid('قائمة الفئات غير صالحة.')
       next.categories = [...new Set(body.categories.map((c) => str(c, 80, 'الفئة')).filter(Boolean))]
     }
-    if ('outputs' in body) {
-      if (!Array.isArray(body.outputs) || !body.outputs.length || body.outputs.length > 30) throw new Invalid('قائمة المخرجات غير صالحة.')
-      next.outputs = [...new Set(body.outputs.map((c) => str(c, 80, 'المخرجات')).filter(Boolean))]
-    }
+    if ('outputs' in body) next.outputs = cleanNames(body.outputs, 'قائمة المخرجات')
+    if ('linkTypes' in body) next.linkTypes = cleanNames(body.linkTypes, 'أنواع الروابط')
+    if ('stakeholderList' in body) next.stakeholderList = cleanPeople(body.stakeholderList, 'قائمة الجهات المعنية')
+    if ('people' in body) next.people = cleanPeople(body.people, 'قائمة الحضور والإجازات')
     let any = false
     store.db.transaction(() => {
       for (const [k, v] of Object.entries(next)) {
@@ -572,6 +792,18 @@ api.post(
     const entry = store.getAudit(Number(req.params.id))
     if (!entry) return res.status(404).json({ error: 'لم يُعثر على هذا التعديل.' })
     if (entry.field === 'user') throw new Invalid('تعديلات الحسابات لا تُسترجع من السجل. عدّل الحساب من قائمة المستخدمين.')
+    if (entry.entity === 'availability') {
+      // a deleted leave entry can come back; anything else is changed on the VP's office page
+      if (entry.action !== 'delete') throw new Invalid('أضِف قيود الإجازات أو احذفها من صفحة مكتب النائب.')
+      if (store.getAvailability(entry.entityId)) throw new Invalid('هذا القيد موجود بالفعل.')
+      const { updatedAt: _at, updatedBy: _by, ...a } = entry.old as Availability
+      store.db.transaction(() => {
+        store.insertAvailability(a, by)
+        store.audit({ ...entry, action: 'restore', old: entry.new, new: entry.old, by })
+      })()
+      changed()
+      return res.json({ ok: true })
+    }
     store.db.transaction(() => {
       if (entry.action === 'delete') {
         if (entry.entity === 'task') {

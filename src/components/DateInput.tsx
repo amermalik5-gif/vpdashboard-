@@ -8,7 +8,28 @@ import { parseDate } from '@/lib/schedule'
  * date input lies transparently on top, so a click or tap opens its picker and the keyboard still
  * works; ✕ clears the date.
  */
-export function DateInput({ id, value, onChange, label, look, disabled }: { id?: string; value: string; onChange: (v: string) => void; label?: string; look: string; disabled?: boolean }) {
+export function DateInput({
+  id,
+  value,
+  onChange,
+  label,
+  look,
+  disabled,
+  format = fmtWhen,
+  clearLabel = 'إزالة التاريخ',
+  clearPrefix = 'إزالة',
+}: {
+  id?: string
+  value: string
+  onChange: (v: string) => void
+  label?: string
+  look: string
+  disabled?: boolean
+  /** how the date is written (Arabic by default; the VP's office page can be in English) */
+  format?: (d: Date) => string
+  clearLabel?: string
+  clearPrefix?: string
+}) {
   const d = value ? parseDate(value) : null
   return (
     <div className="relative">
@@ -36,13 +57,13 @@ export function DateInput({ id, value, onChange, label, look, disabled }: { id?:
         aria-hidden
         className={cn(look, 'pointer-events-none flex items-center peer-focus-visible:border-brand peer-focus-visible:bg-surface peer-disabled:bg-neutral-50 peer-disabled:text-fg-muted', value && !disabled && 'pe-8')}
       >
-        {d ? fmtWhen(d) : <span className="text-fg-muted">—</span>}
+        {d ? format(d) : <span className="text-fg-muted">—</span>}
       </span>
       {value && !disabled && (
         <button
           type="button"
-          aria-label={label ? `إزالة ${label}` : 'إزالة التاريخ'}
-          title="إزالة التاريخ"
+          aria-label={label ? `${clearPrefix} ${label}` : clearLabel}
+          title={clearLabel}
           onClick={() => onChange('')}
           className="absolute end-1.5 top-1/2 z-10 -translate-y-1/2 rounded p-1 text-fg-muted hover:bg-neutral-100 hover:text-fg-primary disabled:hidden"
         >

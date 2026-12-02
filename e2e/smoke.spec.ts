@@ -328,7 +328,7 @@ test('the VP edits importance, urgency, date and notes straight from the table',
   await page.getByLabel(`درجة الأهمية — ${name}`).selectOption('3')
   await page.getByLabel(`مستوى الاستعجال — ${name}`).selectOption('9')
   await page.getByLabel(`النوع — ${name}`).selectOption('launch')
-  await page.getByLabel(`التاريخ — ${name}`).fill('2026-12-01')
+  await page.getByLabel(`تاريخ الإطلاق المخطط — ${name}`).fill('2026-12-01')
   await page.getByLabel(`ملاحظات الفريق — ${name}`).fill('بعد اعتماد السيناريو')
   await page.getByLabel(`ملاحظات الفريق — ${name}`).press('Enter')
   await expect
@@ -394,14 +394,16 @@ test('a VP-level account drags the list beside the matrix to change the order an
   // keyboard: the up arrow on item 3's grip makes it item 2
   await key.getByRole('button', { name: `تغيير ترتيب «${before[2]}»` }).press('ArrowUp')
   await expect.poll(order).toEqual([before[0], before[2], before[1], ...before.slice(3)])
-  // the table (in list order) and the bubbles follow
+  // the table (in list order, every status shown) and the bubbles follow
+  await page.getByRole('button', { name: 'كل الحالات' }).click()
   const row2 = page.locator('table tbody tr').nth(1)
   await expect(row2.locator('td').first()).toHaveText('٢')
   await expect(row2).toContainText(before[2])
   await expect(key.getByRole('button', { name: new RegExp(`^٢ ${before[2]}`) })).toBeVisible()
 
-  // mouse: drag item 1 below item 4
+  // mouse: drag item 1 below item 4 (the list back in view after the table's filter)
   const now = await order()
+  await key.getByRole('listitem').nth(3).scrollIntoViewIfNeeded()
   const grip = (await key.getByRole('button', { name: `تغيير ترتيب «${now[0]}»` }).boundingBox())!
   const target = (await key.getByRole('listitem').nth(3).boundingBox())!
   const x = grip.x + grip.width / 2
@@ -625,7 +627,7 @@ test('impossible dates are refused, and unknown API paths answer in JSON', async
   const id = (await tasksOf(request))[0].id
   const bad = await request.patch(`/api/tasks/${id}`, { data: { end: '2026-02-31' } })
   expect(bad.status()).toBe(400)
-  expect((await bad.json()).error).toBe('التاريخ: تاريخ غير صالح.')
+  expect((await bad.json()).error).toBe('تاريخ الإطلاق المخطط: تاريخ غير صالح.')
   expect((await request.patch(`/api/tasks/${id}`, { data: { start: '2028-02-29' } })).status()).toBe(200)
   const nope = await request.get('/api/nothing-here')
   expect(nope.status()).toBe(404)
@@ -844,8 +846,9 @@ test('the VP’s directions, the final output and the team notes keep a history'
   await expect(page.getByRole('group', { name: 'المخرج النهائي المطلوب' }).getByRole('checkbox', { name: 'فيديو' })).toBeChecked()
   await expect(page.getByRole('group', { name: 'المخرج النهائي المطلوب' }).getByRole('checkbox', { name: 'مقال' })).not.toBeChecked()
   await expect(page.getByLabel('توجيهات نائب الرئيس')).toHaveValue('التوجيه الأول')
-  await page.getByText(/^سجل الملاحظات والتوجيهات/).click()
-  const log = page.locator('details')
+  // open from the start: the latest note is seen without a click (24 Nov 2026)
+  const log = page.locator('details', { hasText: 'سجل الملاحظات والتحديثات' })
+  await expect(log).toHaveAttribute('open', '')
   await expect(log).toContainText('التحديث الأول')
   await expect(log).toContainText('التحديث الثاني')
   await expect(log).toContainText('توجيه نائب الرئيس، المشرف')
@@ -889,4 +892,210 @@ test('a team account sets «جزء من» in the team part of the form', async (
   await expect(page.locator('table tr').filter({ hasText: 'بند يربطه الفريق' }).getByLabel('بند فرعي')).toHaveCount(1)
   await request.delete(`/api/tasks/${part.id}`)
   await request.delete(`/api/tasks/${main.id}`)
+})
+
+/* ---------- weekly review, 24 Nov 2026 ---------- */
+
+test('complete and cancelled items are hidden on a fresh load, and come back from the status filter', async ({ page, request }) => {
+  await apiSignIn(request)
+  const done = await (await request.post('/api/tasks', { data: { title: 'بند مكتمل للتصفية', owner: 'عامر', status: 'done', progress: 100 } })).json()
+  const gone = await (await request.post('/api/tasks', { data: { title: 'بند ملغى للتصفية', owner: 'عامر', end: iso(-10), priority: 7, urgency: 7 } })).json()
+  // «ملغاة»: not open, so never late, even with a passed date
+  const cancelled = await (await request.patch(`/api/tasks/${gone.id}`, { data: { status: 'cancelled' } })).json()
+  expect(cancelled.status).toBe('cancelled')
+  await page.goto('/')
+  const table = page.locator('table')
+  await expect(table.getByText('اليوم الرقمي', { exact: true })).toBeVisible()
+  await expect(table.getByText('بند مكتمل للتصفية')).toHaveCount(0)
+  await expect(table.getByText('بند ملغى للتصفية')).toHaveCount(0)
+  const chips = page.getByRole('group', { name: 'تصفية حسب الحالة' })
+  await expect(chips.getByRole('button', { name: /^مكتملة/ })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByText(/^مخفية:/)).toContainText('ملغاة')
+  // ticking «ملغاة» brings it back, grey and without the overdue badge
+  await chips.getByRole('button', { name: /^ملغاة/ }).click()
+  const row = table.locator('tr', { hasText: 'بند ملغى للتصفية' })
+  await expect(row).toBeVisible()
+  await expect(row.getByText(/^متأخرة/)).toHaveCount(0)
+  await expect(table.getByText('بند مكتمل للتصفية')).toHaveCount(0)
+  await page.getByRole('button', { name: 'إظهارها' }).click()
+  await expect(table.getByText('بند مكتمل للتصفية')).toBeVisible()
+  // off the matrix: no bubble for a cancelled item
+  await expect(page.locator('#matrix svg g[role="button"]', { hasText: 'بند ملغى للتصفية' })).toHaveCount(0)
+  // a fresh load hides them again
+  await page.reload()
+  await expect(table.getByText('بند مكتمل للتصفية')).toHaveCount(0)
+  await request.delete(`/api/tasks/${done.id}`)
+  await request.delete(`/api/tasks/${gone.id}`)
+})
+
+test('«عرض حي» is an output to choose, shown in the table and filtered on', async ({ page, request }) => {
+  await apiSignIn(request)
+  const st = await (await request.get('/api/state')).json()
+  // the settings were changed by an earlier test: the admin's list is kept, and can take «عرض حي»
+  await request.put('/api/settings', { data: { outputs: [...st.settings.outputs, 'عرض حي'] } })
+  const a = await (await request.post('/api/tasks', { data: { title: 'منصة تعرض حيًا', owner: 'ماجد', outputs: ['عرض حي'] } })).json()
+  await page.goto('/')
+  await page.getByLabel('تصفية حسب المخرج النهائي المطلوب').selectOption('عرض حي')
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+  await expect(page.locator('table tbody tr')).toContainText('المخرج: عرض حي')
+  await signIn(page)
+  await page.locator('table').getByRole('button', { name: 'منصة تعرض حيًا', exact: true }).click()
+  await expect(page.getByRole('group', { name: 'المخرج النهائي المطلوب' }).getByRole('checkbox', { name: 'عرض حي' })).toBeChecked()
+  await request.delete(`/api/tasks/${a.id}`)
+})
+
+test('output links have a type and a draft or final tag', async ({ page, request }) => {
+  await apiSignIn(request)
+  const a = await (await request.post('/api/tasks', { data: { title: 'بند بروابط مصنفة', owner: 'عامر' } })).json()
+  const saved = await (
+    await request.patch(`/api/tasks/${a.id}`, {
+      data: { links: [{ name: 'فيديو الإطلاق v2', url: 'https://example.com/v2', type: 'فيديو', final: true }, { name: '', url: 'https://example.com/agenda', type: 'أجندة الزيارة' }] },
+    })
+  ).json()
+  expect(saved.links).toEqual([
+    { name: 'فيديو الإطلاق v2', url: 'https://example.com/v2', type: 'فيديو', final: true },
+    { name: '', url: 'https://example.com/agenda', type: 'أجندة الزيارة', final: false },
+  ])
+  await page.goto('/')
+  const row = page.locator('table tr', { hasText: 'بند بروابط مصنفة' })
+  // a label that already says its type isn't repeated («فيديو الإطلاق v2», not «فيديو: فيديو الإطلاق v2»)
+  await expect(row.getByRole('link', { name: /^فيديو الإطلاق v2/ })).toContainText('نهائي')
+  await expect(row.getByRole('link', { name: /أجندة الزيارة/ })).toContainText('مسودة')
+  await signIn(page, { username: 'noor', password: 'noor-pass-1' })
+  await page.locator('table').getByRole('button', { name: 'بند بروابط مصنفة', exact: true }).click()
+  await expect(page.getByLabel('نوع الرابط ٢')).toHaveValue('أجندة الزيارة')
+  await page.getByLabel('حالة الرابط ٢').selectOption('final')
+  await page.getByRole('button', { name: 'حفظ', exact: true }).click()
+  await expect.poll(async () => ((await tasksOf(request)).find((t) => t.id === a.id)!.links as { final: boolean }[])[1].final).toBe(true)
+  await request.delete(`/api/tasks/${a.id}`)
+})
+
+test('ready for launch before the coordination is done saves, with a warning until it is done', async ({ page, request }) => {
+  await apiSignIn(request)
+  const a = await (await request.post('/api/tasks', { data: { title: 'إطلاق بلا تنسيق', owner: 'نور' } })).json()
+  // the VP (or his office) chooses the stakeholders
+  await request.patch(`/api/tasks/${a.id}`, { data: { stakeholders: [{ name: 'مكتب الرئيس' }, { name: 'الاتصال المؤسسي' }] } })
+  await page.goto('/')
+  await signIn(page, { username: 'noor', password: 'noor-pass-1' })
+  const row = page.locator('table tr', { hasText: 'إطلاق بلا تنسيق' })
+  await row.getByLabel('جاهز للإطلاق — إطلاق بلا تنسيق').check()
+  // never a block: it is saved, and a message says what is missing
+  await expect(page.getByRole('alert').filter({ hasText: 'تنبيه' })).toContainText('لم يتم التنسيق مع الاتصال المؤسسي')
+  await expect.poll(async () => (await tasksOf(request)).find((t) => t.id === a.id)!.ready).toBe(true)
+  await expect(row).toContainText('لم يتم التنسيق مع الاتصال المؤسسي')
+  await expect(row).toContainText('جهات معنية لم تؤكد: ٢ من ٢')
+  // the weekly review's quick filter
+  await page.getByRole('button', { name: /^جاهزة مع تنبيهات/ }).click()
+  await expect(page.locator('table tbody tr')).toHaveCount(1)
+  // the team can't choose stakeholders, only confirm them
+  expect((await page.request.patch(`/api/tasks/${a.id}`, { data: { stakeholders: [{ name: 'إدارة الأصول' }] } })).status()).toBe(400)
+  // in the form: coordinated, and each stakeholder confirmed
+  await page.locator('table').getByRole('button', { name: 'إطلاق بلا تنسيق', exact: true }).click()
+  await page.getByLabel('تم التنسيق مع الاتصال المؤسسي').check()
+  const confirmList = page.getByRole('list', { name: 'تأكيد الجهات المعنية' })
+  await confirmList.getByLabel('مكتب الرئيس').check()
+  await confirmList.getByLabel('الاتصال المؤسسي').check()
+  await expect(page.getByLabel('تم التأكيد مع الجهات المعنية')).toBeChecked()
+  await page.getByRole('button', { name: 'حفظ', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: /^جاهزة مع تنبيهات/ }).click()
+  await expect(row).not.toContainText('لم يتم التنسيق')
+  await expect(row).not.toContainText('جهات معنية لم تؤكد')
+  // who ticked what, and when, is in the item's log
+  const log = await (await request.get(`/api/tasks/${a.id}/history`)).json()
+  expect(log.map((e: { field: string; by: string }) => `${e.field}|${e.by}`)).toEqual(expect.arrayContaining(['ccCoordinated|نور (الفريق)', 'stakeholders|نور (الفريق)']))
+  await request.delete(`/api/tasks/${a.id}`)
+})
+
+test('progress stages and the approval note fill in the form', async ({ page, request }) => {
+  await apiSignIn(request)
+  const a = await (await request.post('/api/tasks', { data: { title: 'بند بمراحل الإنجاز', owner: 'نور' } })).json()
+  await page.goto('/')
+  await signIn(page, { username: 'noor', password: 'noor-pass-1' })
+  await page.locator('table').getByRole('button', { name: 'بند بمراحل الإنجاز', exact: true }).click()
+  await page.getByRole('group', { name: 'مراحل الإنجاز' }).getByRole('button', { name: /اعتماد أبو ريان/ }).click()
+  await expect(page.getByLabel('نسبة الإنجاز', { exact: true })).toHaveValue('90')
+  await page.getByRole('button', { name: 'ملاحظة اعتماد' }).click()
+  await page.getByLabel('ما الذي اعتُمد').selectOption('الفيديو')
+  await page.getByRole('button', { name: 'إدراج الملاحظة' }).click()
+  await expect(page.getByLabel('ملاحظات الفريق', { exact: true })).toHaveValue(/^تم اعتماد الفيديو من النائب بتاريخ /)
+  await page.getByRole('button', { name: 'حفظ', exact: true }).click()
+  await expect
+    .poll(async () => {
+      const t = (await tasksOf(request)).find((x) => x.id === a.id)!
+      return `${t.progress}|${String(t.teamNotes).startsWith('تم اعتماد الفيديو من النائب بتاريخ')}`
+    })
+    .toBe('90|true')
+  await request.delete(`/api/tasks/${a.id}`)
+})
+
+test('the VP’s office confirms appointments of the next three weeks, in Arabic or English, and enters leave', async ({ page, request, playwright }) => {
+  await apiSignIn(request)
+  expect((await request.post('/api/users', { data: { username: 'humaira', name: 'حميرة', role: 'office', password: 'humaira-pass-1' } })).status()).toBe(201)
+  const soon = await (await request.post('/api/tasks', { data: { title: 'إطلاق بحضور الرئيس', owner: 'عامر', end: iso(5), kind: 'launch', attendees: ['الرئيس التنفيذي'] } })).json()
+  const later = await (await request.post('/api/tasks', { data: { title: 'إطلاق بعد خمسة أسابيع', owner: 'عامر', end: iso(35) } })).json()
+  // leave is for signed-in accounts only
+  expect((await (await page.request.get('/api/state')).json()).availability).toEqual([])
+  expect((await page.request.get('/api/availability')).status()).toBe(401)
+
+  await page.goto('/')
+  await signIn(page, { username: 'humaira', password: 'humaira-pass-1' })
+  // the office works on its own page, without the board's editing
+  await expect(page).toHaveURL(/\/office$/)
+  await expect(page.getByRole('heading', { name: 'تأكيد المواعيد', level: 1 })).toBeVisible()
+  const card = page.locator('li', { hasText: 'إطلاق بحضور الرئيس' })
+  await expect(card).toBeVisible()
+  await expect(page.getByText('إطلاق بعد خمسة أسابيع')).toHaveCount(0)
+  // the office can't change the work itself, add items, or confirm without signing in
+  expect((await page.request.patch(`/api/tasks/${soon.id}`, { data: { title: 'عنوان آخر' } })).status()).toBe(403)
+  expect((await page.request.patch(`/api/tasks/${soon.id}`, { data: { progress: 50 } })).status()).toBe(403)
+  expect((await page.request.post('/api/tasks', { data: { title: 'بند من المكتب' } })).status()).toBe(403)
+
+  // English for Humaira
+  await page.getByRole('button', { name: 'English' }).click()
+  await expect(page.getByRole('heading', { name: 'Appointment confirmation', level: 1 })).toBeVisible()
+  await expect(page.locator('div[dir="ltr"][lang="en"]')).toHaveCount(1)
+  await expect(card).toContainText('Is this date confirmed?')
+  await expect(card).toContainText('Not confirmed')
+  await card.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(card).toContainText('Confirmed once (1 of 2)')
+  await card.getByRole('button', { name: 'Confirm again' }).click()
+  await expect(card).toContainText('Confirmed twice')
+  await expect(card).toContainText('Second confirmation: حميرة')
+
+  // a new date with a reason: the confirmations start over, and the reason is the office's note
+  await card.getByRole('button', { name: 'Change date' }).click()
+  await card.getByLabel('New date').fill(iso(8))
+  await card.getByLabel("Reason (saved in the item's log)").fill('حسب جدول الرئيس')
+  await card.getByRole('button', { name: 'Save' }).click()
+  await expect(card).toContainText('Not confirmed')
+  await expect(card).toContainText('حسب جدول الرئيس')
+  await expect
+    .poll(async () => {
+      const t = (await tasksOf(request)).find((x) => x.id === soon.id)!
+      return `${t.end}|${(t.confirmations as unknown[]).length}|${t.officeNotes}`
+    })
+    .toBe(`${iso(8)}|0|حسب جدول الرئيس`)
+  const log = (await (await request.get(`/api/tasks/${soon.id}/history`)).json()) as { field: string; by: string }[]
+  expect(log.filter((e) => e.by === 'حميرة').map((e) => e.field)).toEqual(expect.arrayContaining(['confirmations', 'end', 'officeNotes']))
+
+  // leave: the President is away on the new date, which shows beside him as an attendee
+  const leave = page.locator('section, div').filter({ has: page.getByRole('heading', { name: 'Leave and availability' }) }).last()
+  await leave.getByLabel('Person').selectOption('الرئيس التنفيذي')
+  await leave.getByLabel('From', { exact: true }).fill(iso(7))
+  await leave.getByLabel('To', { exact: true }).fill(iso(9))
+  await leave.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(leave).toContainText('The President (CEO)')
+  await expect(card).toContainText('The President (CEO) (Leave)')
+  expect((await (await request.get('/api/availability')).json()).length).toBe(1)
+
+  // back in Arabic; a team account sees the page but can't confirm
+  await page.getByRole('button', { name: 'العربية' }).click()
+  await expect(page.getByRole('heading', { name: 'تأكيد المواعيد', level: 1 })).toBeVisible()
+  const team = await playwright.request.newContext({ baseURL: 'http://localhost:3099' })
+  await apiSignIn(team, { username: 'noor', password: 'noor-pass-1' })
+  expect((await team.post(`/api/tasks/${soon.id}/confirm`, { data: {} })).status()).toBe(403)
+  await team.dispose()
+  await request.delete(`/api/tasks/${soon.id}`)
+  await request.delete(`/api/tasks/${later.id}`)
 })

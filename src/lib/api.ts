@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AuditEntry, BoardState, EventItem, Role, Settings, Task, UserInfo } from './types'
+import type { AuditEntry, Availability, BoardState, EventItem, Role, Settings, Task, UserInfo } from './types'
+
+/** One entry of an item's log (see server/db.ts HISTORY_FIELDS). */
+export interface HistoryEntry {
+  field: string
+  old: unknown
+  new: unknown
+  by: string
+  at: number
+}
 
 export class ApiError extends Error {
   constructor(
@@ -32,8 +41,12 @@ export const api = {
   /** Put the item at number `to` in the list; the others are renumbered. */
   moveTask: (id: string, to: number) => call<{ from: number; to: number }>('POST', `/tasks/${id}/move`, { to }),
   deleteTask: (id: string) => call<void>('DELETE', `/tasks/${id}`),
-  /** the earlier notes and directions of one item, newest first (signed-in accounts) */
-  history: (id: string) => call<{ field: 'notes' | 'teamNotes'; text: string; by: string; at: number }[]>('GET', `/tasks/${id}/history`),
+  /** the log of one item, newest first: notes, the appointment and the coordination checks (signed-in accounts) */
+  history: (id: string) => call<HistoryEntry[]>('GET', `/tasks/${id}/history`),
+  /** «تأكيد الموعد»: confirm the planned date (twice at most), or take back the latest confirmation */
+  confirm: (id: string, undo = false) => call<Task>('POST', `/tasks/${id}/confirm`, { undo }),
+  addAvailability: (a: Pick<Availability, 'person' | 'kind' | 'from' | 'to' | 'note'>) => call<Availability>('POST', '/availability', a),
+  deleteAvailability: (id: string) => call<void>('DELETE', `/availability/${id}`),
   addEvent: (e: Partial<EventItem>) => call<EventItem>('POST', '/events', e),
   updateEvent: (id: string, patch: Partial<EventItem>) => call<EventItem>('PATCH', `/events/${id}`, patch),
   deleteEvent: (id: string) => call<void>('DELETE', `/events/${id}`),

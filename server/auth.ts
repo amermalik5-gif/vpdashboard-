@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import type { NextFunction, Request, Response } from 'express'
-import { editsAll, type Role } from '../src/lib/types.ts'
+import { confirms, editsAll, ROLE_LIMITS, type Role } from '../src/lib/types.ts'
 import { createSession, deleteSession, getSession, getUser, pruneSessions } from './db.ts'
 
 const COOKIE = 'vp_session'
@@ -163,7 +163,16 @@ export function requireVP(req: Request, res: Response, next: NextFunction) {
   if (!sameOrigin(req, res)) return
   const u = currentUser(req)
   if (!u) return res.status(401).json({ error: 'اللوحة للعرض فقط. سجّل الدخول لتتمكن من التعديل.' })
-  if (!editsAll(u.role)) return res.status(403).json({ error: 'حساب الفريق يحدّث حقول الفريق فقط: الجهد ونسبة الإنجاز والحالة وجاهز للإطلاق وملاحظات الفريق والمسؤول والراعي وجزء من وتاريخ البدء وروابط المخرجات وتاريخ الإطلاق الفعلي.' })
+  if (!editsAll(u.role)) return res.status(403).json({ error: ROLE_LIMITS[u.role === 'office' ? 'office' : 'team'] })
+  next()
+}
+
+/** Confirming appointments and entering leave: the VP's office, the VP and the admin. */
+export function requireConfirmer(req: Request, res: Response, next: NextFunction) {
+  if (!sameOrigin(req, res)) return
+  const u = currentUser(req)
+  if (!u) return res.status(401).json({ error: 'اللوحة للعرض فقط. سجّل الدخول لتتمكن من التعديل.' })
+  if (!confirms(u.role)) return res.status(403).json({ error: 'تأكيد المواعيد وقيود الإجازات لمكتب النائب ونائب الرئيس.' })
   next()
 }
 

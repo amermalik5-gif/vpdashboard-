@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { fmtDate, fmtTime, toArabicDigits } from '@/lib/format'
 import { parseDate } from '@/lib/schedule'
-import { EXPECTATIONS, FIELD_NAMES, ITEM_KINDS, ROLES, TASK_STATUSES, type AuditEntry, type Expectation, type ItemKind, type Role, type TaskStatus } from '@/lib/types'
+import { AVAILABILITY_KINDS, EXPECTATIONS, FIELD_NAMES, ITEM_KINDS, ROLES, TASK_STATUSES, type AuditEntry, type Availability, type Expectation, type ItemKind, type Person, type Role, type Stakeholder, type TaskStatus } from '@/lib/types'
 
 type Names = { labelName: (id: string) => string; titleOf: (id: string) => string }
 
@@ -13,7 +13,12 @@ function show(field: string, v: unknown, { labelName, titleOf }: Names): string 
   if (field === 'label') return labelName(String(v))
   if (field === 'parentId') return `«${titleOf(String(v))}»`
   if (field === 'links' && Array.isArray(v)) return cut(v.map((l: { name?: string; url?: string }) => l.name || l.url || '').join('، '))
-  if (field === 'outputs' && Array.isArray(v)) return cut(v.join('، '))
+  if ((field === 'outputs' || field === 'attendees' || field === 'linkTypes') && Array.isArray(v)) return cut(v.join('، '))
+  if (field === 'stakeholders' && Array.isArray(v))
+    return cut((v as Stakeholder[]).map((s) => `${s.name}${s.confirmed ? ' (أكدت)' : ''}`).join('، '))
+  if ((field === 'stakeholderList' || field === 'people') && Array.isArray(v)) return cut((v as Person[]).map((p) => p.name).join('، '))
+  if (field === 'confirmations' && Array.isArray(v)) return v.length === 0 ? 'غير مؤكد' : v.length === 1 ? 'التأكيد الأول' : 'مؤكد مرتين'
+  if (field === 'ccCoordinated') return v ? 'تم التنسيق' : 'لم يتم التنسيق'
   if (field === 'expectation') return EXPECTATIONS[v as Expectation]?.name ?? String(v)
   if (field === 'progress') return `${toArabicDigits(Number(v))}٪`
   if (field === 'draft') return v ? 'غير مؤكد' : 'مؤكد'
@@ -30,7 +35,15 @@ const cut = (s: string) => (s.length > 40 ? `${s.slice(0, 39)}…` : s)
 /** A settings field by name; the outputs list isn't the item's «المخرج النهائي المطلوب». */
 const settingName = (field: string) => (field === 'outputs' ? 'قائمة المخرجات' : FIELD_NAMES[field] ?? field)
 
-const KIND = { task: 'البند', event: 'الفعالية', settings: '' }
+const KIND = { task: 'البند', event: 'الفعالية', settings: '', availability: '' }
+
+/** «أضاف إجازة للرئيس التنفيذي (٣ – ٥ ديسمبر)» */
+function leave(a: AuditEntry) {
+  const x = (a.action === 'delete' ? a.old : a.new) as Availability | null
+  if (!x) return `قيد إجازة لـ«${a.entityTitle}»`
+  const d = (s: string) => (parseDate(s) ? fmtDate(parseDate(s)!) : s)
+  return `قيد «${AVAILABILITY_KINDS[x.kind]?.ar ?? x.kind}» لـ«${x.person}» (${x.from === x.to ? d(x.from) : `${d(x.from)} إلى ${d(x.to)}`})`
+}
 
 function sentence(a: AuditEntry, names: Names) {
   // personal accounts (no passwords are ever logged)
@@ -46,6 +59,13 @@ function sentence(a: AuditEntry, names: Names) {
       n.password && 'غيّر كلمة مرور',
     ].filter(Boolean)
     return `${parts.length ? parts.join(' و') : 'عدّل'} ${acct}`
+  }
+  if (a.entity === 'availability') return `${a.action === 'create' ? 'أضاف' : a.action === 'delete' ? 'حذف' : 'استرجع'} ${leave(a)}`
+  if (a.field === 'confirmations' && a.entity === 'task') {
+    const n = Array.isArray(a.new) ? a.new.length : 0
+    const o = Array.isArray(a.old) ? a.old.length : 0
+    if (n > o) return `أكّد موعد البند «${a.entityTitle}» (${n === 1 ? 'التأكيد الأول' : 'التأكيد الثاني'})`
+    return `ألغى تأكيد موعد البند «${a.entityTitle}»`
   }
   const what = a.entity === 'settings' ? settingName(a.field) : `${KIND[a.entity]} «${a.entityTitle}»`
   switch (a.action) {

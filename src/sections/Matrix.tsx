@@ -8,7 +8,7 @@ import { api } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { toArabicDigits } from '@/lib/format'
-import { STATUS, isReady, itemNumbers, spreadBubbles, statusOf } from '@/lib/schedule'
+import { STATUS, isCancelled, isReady, itemNumbers, spreadBubbles, statusOf } from '@/lib/schedule'
 import type { Task } from '@/lib/types'
 
 /* plot geometry (SVG units). RTL: urgency grows toward the LEFT, priority toward the top. */
@@ -51,7 +51,9 @@ export function Matrix() {
   const all = state?.tasks ?? []
   // «جزء من»: for the VP a launch is one item, so its parts don't get bubbles of their own
   const byId = useMemo(() => new Map(all.map((t) => [t.id, t])), [all])
-  const tasks = useMemo(() => all.filter((t) => !(t.parentId && byId.has(t.parentId))), [all, byId])
+  // «ملغاة»: dropped for good, so no bubble (it keeps its number in the list beside the matrix,
+  // and the table has it behind its filter)
+  const tasks = useMemo(() => all.filter((t) => !(t.parentId && byId.has(t.parentId)) && !isCancelled(t)), [all, byId])
   const partCount = useMemo(() => {
     const m = new Map<string, number>()
     for (const t of all) if (t.parentId && byId.has(t.parentId)) m.set(t.parentId, (m.get(t.parentId) ?? 0) + 1)
@@ -300,7 +302,7 @@ export function Matrix() {
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-fg-secondary">
-        {(Object.keys(STATUS) as (keyof typeof STATUS)[]).map((k) => (
+        {(Object.keys(STATUS) as (keyof typeof STATUS)[]).filter((k) => k !== 'cancelled').map((k) => (
           <span key={k} className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATUS[k].color }} />
             {STATUS[k].name}
