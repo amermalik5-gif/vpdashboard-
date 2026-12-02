@@ -1081,8 +1081,8 @@ test('the VP’s office confirms appointments of the next three weeks, in Arabic
 
   // leave: the President is away on the new date, which shows beside him as an attendee
   const leave = page.locator('section, div').filter({ has: page.getByRole('heading', { name: 'Leave and availability' }) }).last()
-  // the people by rank, with their titles
-  await expect(leave.getByLabel('Person').locator('option')).toHaveText(['Choose', 'The President (CEO)', 'Al-Mandeel (EVP)', 'The other EVPs', 'Abu Abdulmohsen (VP)'])
+  // the people by title, never by name
+  await expect(leave.getByLabel('Person').locator('option')).toHaveText(['Choose', 'The President (CEO)', 'The EVP', 'The VP'])
   await leave.getByLabel('Person').selectOption('الرئيس التنفيذي')
   await leave.getByLabel('From', { exact: true }).fill(iso(7))
   await leave.getByLabel('To', { exact: true }).fill(iso(9))

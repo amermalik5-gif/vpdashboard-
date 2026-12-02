@@ -19,7 +19,7 @@ import { AVAILABILITY_KINDS, ITEM_KINDS, type Availability, type AvailabilityKin
  * launches and events of the next three weeks (the President's office plans a week at a time), each
  * with its planned date, who attends and «هل الموعد مؤكد؟», with Confirm / Change date / Add note.
  * Every action goes into the item's log. Beside them, the leave and availability of the President,
- * the EVPs (Al-Mandeel among them) and Abu Abdulmohsen, the VP. Arabic or English (Humaira needs English).
+ * the EVP and the VP (by title, never by name). Arabic or English (Humaira needs English).
  */
 type Lang = 'ar' | 'en'
 const HORIZON = 21 // days: today and the 20 after it
@@ -75,7 +75,7 @@ const T = {
 
     done: { confirm: 'أُكّد الموعد', undo: 'أُلغي آخر تأكيد', date: 'تغيّر التاريخ: يؤكده المكتب من جديد', note: 'حُفظت الملاحظة', people: 'حُفظ الحضور والجهات', leave: 'أُضيف القيد', leaveGone: 'حُذف القيد' },
     leaveTitle: 'الإجازات والارتباطات',
-    leaveNote: 'للرئيس التنفيذي ونوابه (ومنهم المنديل)، ولأبي عبدالمحسن نائب الرئيس. تظهر عند الحضور في كل موعد يقع فيها.',
+    leaveNote: 'للرئيس التنفيذي ونائب الرئيس التنفيذي ونائب الرئيس. تظهر عند الحضور في كل موعد يقع فيها.',
     person: 'الشخص',
     kind: 'النوع',
     from: 'من',
@@ -128,7 +128,7 @@ const T = {
 
     done: { confirm: 'Date confirmed', undo: 'Last confirmation undone', date: 'Date changed: confirm it again', note: 'Note saved', people: 'Attendees and stakeholders saved', leave: 'Entry added', leaveGone: 'Entry deleted' },
     leaveTitle: 'Leave and availability',
-    leaveNote: 'For the President, the EVPs (Al-Mandeel among them) and Abu Abdulmohsen, the VP. Shown beside the attendees of any appointment it covers.',
+    leaveNote: 'For the President, the EVP and the VP. Shown beside the attendees of any appointment it covers.',
     person: 'Person',
     kind: 'Type',
     from: 'From',
