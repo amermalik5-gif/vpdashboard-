@@ -12,7 +12,7 @@ import { cn } from '@/lib/cn'
 import { fmtDate, fmtDay, fmtWhen, fmtTime, toArabicDigits } from '@/lib/format'
 import { arabicCheck } from '@/lib/forms'
 import { addDays, chosenStatus, coordWarnings, isoDate, isReady, itemNumbers, needsReason, parseDate, progressPatch, STATUS, stakeholdersConfirmed, statusOf, statusPatch, today, type Status } from '@/lib/schedule'
-import { EXPECTATIONS, ITEM_KINDS, PROGRESS_STAGES, TASK_STATUSES, type Expectation, type ItemKind, type OutputLink, type Task } from '@/lib/types'
+import { EXPECTATIONS, ITEM_KINDS, PROGRESS_STAGES, TASK_STATUSES, type Expectation, type ItemKind, type OutputLink, type Stakeholder, type Task } from '@/lib/types'
 
 /** Fields the VP sets (the shaded group); changing one confirms a seeded draft. */
 const VP_FIELDS = ['priority', 'urgency', 'expectation', 'label', 'kind', 'end'] as const
@@ -77,7 +77,79 @@ const blank = (): Form => ({
   attendees: [],
 })
 
-/** A row of tick chips (outputs, attendees, stakeholders): a name per chip. */
+/**
+ * «الجهات المعنية» (2 Dec 2026): anyone who edits the item adds and changes them, also one that isn't
+ * on the admin's list yet; each one is confirmed by the VP's office once it has aligned with it.
+ */
+function StakeholdersField({ value, choices, canConfirm, onChange }: { value: Stakeholder[]; choices: string[]; canConfirm: boolean; onChange: (v: Stakeholder[]) => void }) {
+  const [other, setOther] = useState('')
+  const names = value.map((x) => x.name)
+  const pick = (next: string[]) => onChange(next.map((name) => value.find((x) => x.name === name) ?? { name, confirmed: false }))
+  const add = () => {
+    const name = other.trim().replace(/\s+/g, ' ')
+    if (name && !names.includes(name)) pick([...names, name])
+    setOther('')
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <span id="t-stakeholders-label" className="text-sm font-medium">
+        الجهات المعنية
+      </span>
+      <div role="group" aria-labelledby="t-stakeholders-label" className="flex flex-wrap gap-2">
+        {[...new Set([...choices, ...names])].map((o) => {
+          const on = names.includes(o)
+          return (
+            <label key={o} className={cn('inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors duration-fast', on ? 'border-brand bg-surface font-medium text-brand' : 'border-line-subtle bg-surface/70 text-fg-secondary hover:border-blue-200')}>
+              <input type="checkbox" className="h-4 w-4 accent-[var(--nwc-blue-500)]" checked={on} onChange={(e) => pick(e.target.checked ? [...names, o] : names.filter((x) => x !== o))} />
+              {o}
+            </label>
+          )
+        })}
+      </div>
+      <div className="flex gap-2">
+        <input
+          aria-label="جهة معنية أخرى"
+          className="field h-10"
+          maxLength={80}
+          placeholder="جهة أخرى، مثال: مكتب نائب الرئيس التنفيذي للعمليات"
+          value={other}
+          onChange={(e) => setOther(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              add()
+            }
+          }}
+        />
+        <Button size="sm" variant="outline" className="h-10 shrink-0" icon={<Plus size={16} aria-hidden />} disabled={!other.trim()} onClick={add}>
+          إضافة جهة
+        </Button>
+      </div>
+      {value.length > 0 && (
+        <ul aria-label="تأكيد مكتب النائب للجهات المعنية" className="mt-1 flex flex-col gap-1.5 rounded-md bg-neutral-25 p-2.5">
+          {value.map((x, i) => (
+            <li key={x.name}>
+              <label className={cn('flex items-center gap-2.5 text-sm', canConfirm && 'cursor-pointer')}>
+                <input
+                  type="checkbox"
+                  aria-label={`أكد مكتب النائب: ${x.name}`}
+                  className="h-4 w-4 shrink-0 accent-[var(--nwc-blue-500)] enabled:cursor-pointer"
+                  checked={x.confirmed}
+                  disabled={!canConfirm}
+                  onChange={(e) => onChange(value.map((y, j) => (j === i ? { ...y, confirmed: e.target.checked } : y)))}
+                />
+                <span className="font-medium">{x.name}</span>
+                <span className={cn('text-xs', x.confirmed ? 'text-success-700' : 'text-fg-tertiary')}>{x.confirmed ? 'أكدها مكتب النائب' : 'بانتظار تنسيق مكتب النائب'}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** A row of tick chips (outputs, attendees): a name per chip. */
 function CheckChips({ id, label, hint, options, value, onChange }: { id: string; label: string; hint?: string; options: string[]; value: string[]; onChange: (v: string[]) => void }) {
   return (
     <div className="sm:col-span-2">
@@ -210,7 +282,7 @@ const blankTask: Task = {
 
 /** Drawer to add or edit one task: one form for every field (the booklet's Sheet). */
 export function TaskSheet() {
-  const { state, editing, closeTask, canEdit, canEditAll, run, labels, toast } = useBoardCtx()
+  const { state, editing, closeTask, canEdit, canEditAll, canConfirm, run, labels, toast } = useBoardCtx()
   const tasks = useMemo(() => state?.tasks ?? [], [state?.tasks])
   const task = editing.id ? tasks.find((t) => t.id === editing.id) : undefined
   const numbers = useMemo(() => itemNumbers(tasks), [tasks])
@@ -308,7 +380,8 @@ export function TaskSheet() {
   const mains = tasks.filter((t) => !t.parentId && t.id !== task?.id).sort((a, b) => numbers.get(a.id)! - numbers.get(b.id)!)
   const outputChoices = [...new Set([...(state?.settings.outputs ?? []), ...f.outputs])]
   const peopleChoices = [...new Set([...(state?.settings.people ?? []).map((p) => p.name), ...f.attendees])]
-  const stakeholderChoices = [...new Set([...(state?.settings.stakeholderList ?? []).map((p) => p.name), ...f.stakeholders.map((x) => x.name)])]
+  // the admin's list, then any added on other items
+  const stakeholderChoices = [...new Set([...(state?.settings.stakeholderList ?? []).map((p) => p.name), ...tasks.flatMap((t) => t.stakeholders.map((x) => x.name))])]
   const coordWarn = coordWarnings(current)
   // «تأكيد الموعد»: what the VP's office confirmed (shown here; confirmed on the office's page)
   const confirmations = task && f.end === task.end ? task.confirmations : []
@@ -453,14 +526,6 @@ export function TaskSheet() {
             <p className="field-hint">ما ينتظره نائب الرئيس من الفريق بالضبط. يحدده نائب الرئيس.</p>
           </div>
           <CheckChips id="t-attendees" label="الحضور" options={peopleChoices} value={f.attendees} onChange={(v) => set('attendees', v)} hint="من يحضر الإطلاق أو الفعالية. يحددها نائب الرئيس أو مكتبه." />
-          <CheckChips
-            id="t-stakeholders"
-            label="الجهات المعنية"
-            options={stakeholderChoices}
-            value={f.stakeholders.map((x) => x.name)}
-            onChange={(v) => set('stakeholders', v.map((name) => f.stakeholders.find((x) => x.name === name) ?? { name, confirmed: false }))}
-            hint="الجهات التي يُنسَّق معها قبل الإطلاق. يختارها نائب الرئيس أو مكتبه، ويؤكد الفريق كل جهة في «التنسيق قبل الإطلاق»."
-          />
           {task?.officeNotes && (
             <div className="sm:col-span-2">
               <p className="field-label">ملاحظات مكتب النائب</p>
@@ -545,30 +610,11 @@ export function TaskSheet() {
                 <span>
                   تم التأكيد مع الجهات المعنية
                   <span id="t-coord-auto" className="block text-xs text-fg-tertiary">
-                    {f.stakeholders.length ? 'تُعلَّم وحدها حين تؤكد كل الجهات أدناه.' : 'لم تُحدَّد جهات معنية لهذا البند.'}
+                    {f.stakeholders.length ? 'تُعلَّم وحدها حين يؤكد مكتب النائب كل الجهات أدناه.' : 'لم تُحدَّد جهات معنية لهذا البند بعد.'}
                   </span>
                 </span>
               </label>
-              {f.stakeholders.length > 0 && (
-                <ul aria-label="تأكيد الجهات المعنية" className="ms-8 flex flex-col gap-1.5">
-                  {f.stakeholders.map((x, i) => (
-                    <li key={x.name}>
-                      <label className="flex cursor-pointer items-center gap-2.5 text-sm">
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--nwc-blue-500)]"
-                          checked={x.confirmed}
-                          onChange={(e) => set('stakeholders', f.stakeholders.map((y, j) => (j === i ? { ...y, confirmed: e.target.checked } : y)))}
-                        />
-                        <span className={cn(x.confirmed && 'text-success-700')}>
-                          {x.name}
-                          {x.confirmed && ' (أكدت)'}
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <StakeholdersField value={f.stakeholders} choices={stakeholderChoices} canConfirm={canConfirm} onChange={(v) => set('stakeholders', v)} />
               {coordWarn.length > 0 && (
                 <p role="status" className="flex items-start gap-1.5 rounded-md bg-warning-50 px-2.5 py-2 text-xs font-medium text-warning-800">
                   <TriangleAlert size={14} aria-hidden className="mt-px shrink-0" />
@@ -576,7 +622,10 @@ export function TaskSheet() {
                 </p>
               )}
             </div>
-            <p className="field-hint">تنبيه فقط: يمكن دائمًا تعليم «جاهز للإطلاق»، ويظهر تنبيه على البند حتى يكتمل التنسيق. يُسجَّل من علّم كل خانة ومتى.</p>
+            <p className="field-hint">
+              يضيف الفريق الجهات المعنية ويغيّرها، ويؤكد مكتب النائب كل جهة بعد التنسيق معها. تنبيه فقط: يمكن دائمًا تعليم «جاهز للإطلاق»، ويظهر تنبيه على البند حتى
+              يكتمل التنسيق. يُسجَّل من علّم كل خانة ومتى.
+            </p>
           </div>
           <div className="sm:col-span-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -712,14 +761,14 @@ export function TaskSheet() {
         {task && history && history.length > 0 && <ItemLog entries={history} />}
 
         {!canEdit || gone ? (
-          <div className="sticky bottom-0 -mx-5 flex flex-wrap items-center gap-3 border-t border-line-subtle bg-page px-5 py-4 md:-mx-8 md:px-8">
+          <div className="sticky bottom-0 z-20 -mx-5 flex flex-wrap items-center gap-3 border-t border-line-subtle bg-page px-5 py-4 md:-mx-8 md:px-8">
             <Button size="lg" onClick={closeTask}>
               إغلاق
             </Button>
             {!gone && <span className="text-sm text-fg-tertiary">للعرض فقط. سجّل الدخول للتعديل.</span>}
           </div>
         ) : (
-        <div className="sticky bottom-0 -mx-5 flex flex-wrap items-center gap-3 border-t border-line-subtle bg-page px-5 py-4 md:-mx-8 md:px-8">
+        <div className="sticky bottom-0 z-20 -mx-5 flex flex-wrap items-center gap-3 border-t border-line-subtle bg-page px-5 py-4 md:-mx-8 md:px-8">
           <Button type="submit" size="lg" disabled={saving}>
             {task ? 'حفظ' : 'إضافة'}
           </Button>

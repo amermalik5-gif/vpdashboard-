@@ -973,7 +973,6 @@ test('output links have a type and a draft or final tag', async ({ page, request
 test('ready for launch before the coordination is done saves, with a warning until it is done', async ({ page, request }) => {
   await apiSignIn(request)
   const a = await (await request.post('/api/tasks', { data: { title: 'إطلاق بلا تنسيق', owner: 'نور' } })).json()
-  // the VP (or his office) chooses the stakeholders
   await request.patch(`/api/tasks/${a.id}`, { data: { stakeholders: [{ name: 'مكتب الرئيس' }, { name: 'الاتصال المؤسسي' }] } })
   await page.goto('/')
   await signIn(page, { username: 'noor', password: 'noor-pass-1' })
@@ -987,19 +986,26 @@ test('ready for launch before the coordination is done saves, with a warning unt
   // the weekly review's quick filter
   await page.getByRole('button', { name: /^جاهزة مع تنبيهات/ }).click()
   await expect(page.locator('table tbody tr')).toHaveCount(1)
-  // the team can't choose stakeholders, only confirm them
-  expect((await page.request.patch(`/api/tasks/${a.id}`, { data: { stakeholders: [{ name: 'إدارة الأصول' }] } })).status()).toBe(400)
-  // in the form: coordinated, and each stakeholder confirmed
+  // the team adds and changes the stakeholders, but confirming one is for the VP's office
+  expect(
+    (await page.request.patch(`/api/tasks/${a.id}`, { data: { stakeholders: [{ name: 'مكتب الرئيس', confirmed: true }, { name: 'الاتصال المؤسسي' }] } })).status(),
+  ).toBe(400)
+  // in the form: coordinated, and one more stakeholder that isn't on the admin's list
   await page.locator('table').getByRole('button', { name: 'إطلاق بلا تنسيق', exact: true }).click()
   await page.getByLabel('تم التنسيق مع الاتصال المؤسسي').check()
-  const confirmList = page.getByRole('list', { name: 'تأكيد الجهات المعنية' })
-  await confirmList.getByLabel('مكتب الرئيس').check()
-  await confirmList.getByLabel('الاتصال المؤسسي').check()
-  await expect(page.getByLabel('تم التأكيد مع الجهات المعنية')).toBeChecked()
+  await page.getByLabel('جهة معنية أخرى').fill('مكتب نائب الرئيس التنفيذي للعمليات')
+  await page.getByRole('button', { name: 'إضافة جهة' }).click()
+  await expect(page.getByLabel('أكد مكتب النائب: مكتب الرئيس')).toBeDisabled()
+  await expect(page.getByRole('list', { name: 'تأكيد مكتب النائب للجهات المعنية' })).toContainText('بانتظار تنسيق مكتب النائب')
   await page.getByRole('button', { name: 'حفظ', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await page.getByRole('button', { name: /^جاهزة مع تنبيهات/ }).click()
   await expect(row).not.toContainText('لم يتم التنسيق')
+  await expect(row).toContainText('جهات معنية لم تؤكد: ٣ من ٣')
+  // once the office (or the VP) confirms them all, the warning goes
+  const now = (await tasksOf(request)).find((t) => t.id === a.id)!.stakeholders as { name: string }[]
+  expect(now.map((s) => s.name)).toEqual(['مكتب الرئيس', 'الاتصال المؤسسي', 'مكتب نائب الرئيس التنفيذي للعمليات'])
+  expect((await request.patch(`/api/tasks/${a.id}`, { data: { stakeholders: now.map((s) => ({ name: s.name, confirmed: true })) } })).status()).toBe(200)
+  await page.getByRole('button', { name: /^جاهزة مع تنبيهات/ }).click()
   await expect(row).not.toContainText('جهات معنية لم تؤكد')
   // who ticked what, and when, is in the item's log
   const log = await (await request.get(`/api/tasks/${a.id}/history`)).json()
@@ -1046,6 +1052,13 @@ test('the VP’s office confirms appointments of the next three weeks, in Arabic
   const card = page.locator('li', { hasText: 'إطلاق بحضور الرئيس' })
   await expect(card).toBeVisible()
   await expect(page.getByText('إطلاق بعد خمسة أسابيع')).toHaveCount(0)
+  // a later item with stakeholders still to align with is listed apart, for the office to confirm
+  await request.patch(`/api/tasks/${later.id}`, { data: { stakeholders: [{ name: 'إدارة الأصول' }] } })
+  const laterList = page.locator('section', { has: page.getByRole('heading', { name: 'جهات معنية بانتظار التنسيق في بنود لاحقة' }) })
+  await expect(laterList).toContainText('إطلاق بعد خمسة أسابيع')
+  await laterList.getByRole('button', { name: 'إدارة الأصول' }).click()
+  await expect.poll(async () => ((await tasksOf(request)).find((t) => t.id === later.id)!.stakeholders as { confirmed: boolean }[])[0].confirmed).toBe(true)
+  await expect(laterList).toHaveCount(0)
   // the office can't change the work itself, add items, or confirm without signing in
   expect((await page.request.patch(`/api/tasks/${soon.id}`, { data: { title: 'عنوان آخر' } })).status()).toBe(403)
   expect((await page.request.patch(`/api/tasks/${soon.id}`, { data: { progress: 50 } })).status()).toBe(403)
