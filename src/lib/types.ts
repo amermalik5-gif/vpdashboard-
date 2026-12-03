@@ -211,12 +211,15 @@ export const editsAll = (role: Role | undefined | null) => role === 'vp' || role
 /** May confirm appointments and stakeholders, and enter leave: the VP's office, the VP and the admin. */
 export const confirms = (role: Role | undefined | null) => role === 'office' || editsAll(role)
 
-/** «نسبة الإنجاز» stages the team agreed on (24 Nov 2026): a button for each in the form, by title, never by name. */
+/**
+ * «نسبة الإنجاز» stages the team agreed on (24 Nov 2026, each 10 points lower since 3 Dec 2026): a button
+ * for each in the form, by title, never by name. 100% is the launch: «مكتملة».
+ */
 export const PROGRESS_STAGES: { pct: number; name: string }[] = [
-  { pct: 20, name: 'جمع المتطلبات' },
-  { pct: 50, name: 'تسليم النسخة الأولى' },
-  { pct: 90, name: 'اعتماد المدير العام' },
-  { pct: 100, name: 'اعتماد نائب الرئيس (مكتملة)' },
+  { pct: 10, name: 'جمع المتطلبات' },
+  { pct: 40, name: 'تسليم النسخة الأولى' },
+  { pct: 80, name: 'اعتماد المدير العام' },
+  { pct: 90, name: 'اعتماد نائب الرئيس' },
 ]
 
 /** A personal account (the password never leaves the server). */
