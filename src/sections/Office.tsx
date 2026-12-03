@@ -19,7 +19,7 @@ import { AVAILABILITY_KINDS, ITEM_KINDS, type Availability, type AvailabilityKin
  * launches and events of the next three weeks (the President's office plans a week at a time), each
  * with its planned date, who attends and «هل الموعد مؤكد؟», with Confirm / Change date / Add note.
  * Every action goes into the item's log. Beside them, the leave and availability of the President,
- * the EVPs (Al-Mandeel among them) and Abu Abdulmohsen, the VP. Arabic or English (Humaira needs English).
+ * the EVP and the VP (by title, never by name). Arabic or English (Humaira needs English).
  */
 type Lang = 'ar' | 'en'
 const HORIZON = 21 // days: today and the 20 after it
@@ -73,9 +73,24 @@ const T = {
     officeNote: 'ملاحظة المكتب',
     partOf: (x: string) => `جزء من «${x}»`,
 
-    done: { confirm: 'أُكّد الموعد', undo: 'أُلغي آخر تأكيد', date: 'تغيّر التاريخ: يؤكده المكتب من جديد', note: 'حُفظت الملاحظة', people: 'حُفظ الحضور والجهات', leave: 'أُضيف القيد', leaveGone: 'حُذف القيد' },
+    done: {
+      confirm: 'أُكّد الموعد',
+      undo: 'أُلغي آخر تأكيد',
+      date: 'تغيّر التاريخ: يؤكده المكتب من جديد',
+      note: 'حُفظت الملاحظة',
+      people: 'حُفظ الحضور والجهات',
+      leave: 'أُضيف القيد',
+      leaveGone: 'حُذف القيد',
+      aligned: 'أُكّدت الجهة',
+      unaligned: 'أُلغي تأكيد الجهة',
+    },
+    alignHint: 'اضغط على الجهة بعد التنسيق معها',
+    otherStakeholder: 'جهة أخرى',
+    laterTitle: 'جهات معنية بانتظار التنسيق في بنود لاحقة',
+    laterNote: 'بنود بعد الأسابيع الثلاثة أو بلا تاريخ، فيها جهات لم يؤكدها المكتب بعد.',
+    noDate: 'بلا تاريخ',
     leaveTitle: 'الإجازات والارتباطات',
-    leaveNote: 'للرئيس التنفيذي ونوابه (ومنهم المنديل)، ولأبي عبدالمحسن نائب الرئيس. تظهر عند الحضور في كل موعد يقع فيها.',
+    leaveNote: 'للرئيس التنفيذي ونائب الرئيس التنفيذي ونائب الرئيس. تظهر عند الحضور في كل موعد يقع فيها.',
     person: 'الشخص',
     kind: 'النوع',
     from: 'من',
@@ -126,9 +141,24 @@ const T = {
     officeNote: "Office's note",
     partOf: (x: string) => `Part of «${x}»`,
 
-    done: { confirm: 'Date confirmed', undo: 'Last confirmation undone', date: 'Date changed: confirm it again', note: 'Note saved', people: 'Attendees and stakeholders saved', leave: 'Entry added', leaveGone: 'Entry deleted' },
+    done: {
+      confirm: 'Date confirmed',
+      undo: 'Last confirmation undone',
+      date: 'Date changed: confirm it again',
+      note: 'Note saved',
+      people: 'Attendees and stakeholders saved',
+      leave: 'Entry added',
+      leaveGone: 'Entry deleted',
+      aligned: 'Stakeholder confirmed',
+      unaligned: 'Confirmation removed',
+    },
+    alignHint: 'Tap a stakeholder once aligned with them',
+    otherStakeholder: 'Another stakeholder',
+    laterTitle: 'Stakeholders to align with on later items',
+    laterNote: "Items after the next three weeks, or without a date, with stakeholders the office hasn't confirmed yet.",
+    noDate: 'No date',
     leaveTitle: 'Leave and availability',
-    leaveNote: 'For the President, the EVPs (Al-Mandeel among them) and Abu Abdulmohsen, the VP. Shown beside the attendees of any appointment it covers.',
+    leaveNote: 'For the President, the EVP and the VP. Shown beside the attendees of any appointment it covers.',
     person: 'Person',
     kind: 'Type',
     from: 'From',
@@ -220,6 +250,46 @@ function OfficeHeader({ l, w, setLang, onSignIn, onSignOut }: { l: Lang; w: Word
 
 type Panel = { id: string; kind: 'date' | 'note' | 'people' } | null
 
+/**
+ * «الجهات المعنية» of an item (2 Dec 2026): the team adds them, the office aligns with each one and
+ * taps it to confirm (tapped again, the confirmation comes off). Each tap goes into the item's log.
+ */
+function StakeholderToggles({ t, l, w }: { t: Task; l: Lang; w: Words }) {
+  const { state, run, canConfirm, toast } = useBoardCtx()
+  const list = state?.settings.stakeholderList ?? []
+  const toggle = (name: string) => {
+    const stakeholders = t.stakeholders.map((s) => (s.name === name ? { ...s, confirmed: !s.confirmed } : s))
+    const now = stakeholders.find((s) => s.name === name)!.confirmed
+    void run(() => api.updateTask(t.id, { stakeholders })).then((r) => r && toast(now ? w.done.aligned : w.done.unaligned))
+  }
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {t.stakeholders.map((s) =>
+        canConfirm ? (
+          <button
+            key={s.name}
+            type="button"
+            aria-pressed={s.confirmed}
+            onClick={() => toggle(s.name)}
+            className={cn(
+              'inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-fast coarse:min-h-11',
+              s.confirmed ? 'border-success-500 bg-success-50 text-success-700' : 'border-line-subtle bg-surface text-fg-secondary hover:border-brand hover:text-brand',
+            )}
+          >
+            {s.confirmed ? <Check size={12} aria-hidden /> : <span aria-hidden className="h-3 w-3 rounded-full border border-current" />}
+            <bdi>{nameIn(list, s.name, l)}</bdi>
+          </button>
+        ) : (
+          <span key={s.name} className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium', s.confirmed ? 'bg-success-50 text-success-700' : 'bg-neutral-100 text-fg-secondary')}>
+            {s.confirmed && <Check size={12} aria-hidden />}
+            <bdi>{nameIn(list, s.name, l)}</bdi>
+          </span>
+        ),
+      )}
+    </div>
+  )
+}
+
 function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: Lang; w: Words; panel: Panel; setPanel: (p: Panel) => void }) {
   const { state, run, canConfirm, toast } = useBoardCtx()
   const settings = state?.settings
@@ -233,11 +303,20 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
   const [text, setText] = useState('')
   const [attendees, setAttendees] = useState(t.attendees)
   const [chosen, setChosen] = useState(t.stakeholders.map((s) => s.name))
+  const [other, setOther] = useState('')
+  // the admin's list, then any added on other items
+  const stakeholderChoices = [...new Set([...stakeholderList.map((p) => p.name), ...(state?.tasks ?? []).flatMap((x) => x.stakeholders.map((s) => s.name)), ...chosen])]
+  const addOther = () => {
+    const name = other.trim().replace(/\s+/g, ' ')
+    if (name && !chosen.includes(name)) setChosen([...chosen, name])
+    setOther('')
+  }
   useEffect(() => {
     setDate(t.end)
     setText('')
     setAttendees(t.attendees)
     setChosen(t.stakeholders.map((s) => s.name))
+    setOther('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
   const done = (msg: string) => (r: unknown) => {
@@ -327,14 +406,12 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
         </div>
         {t.stakeholders.length > 0 && (
           <div>
-            <dt className="text-xs text-fg-tertiary">{w.stakeholders}</dt>
-            <dd className="mt-1 flex flex-wrap gap-1.5">
-              {t.stakeholders.map((s) => (
-                <span key={s.name} className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium', s.confirmed ? 'bg-success-50 text-success-700' : 'bg-neutral-100 text-fg-secondary')}>
-                  {s.confirmed && <Check size={12} aria-hidden />}
-                  {nameIn(stakeholderList, s.name, l)}
-                </span>
-              ))}
+            <dt className="text-xs text-fg-tertiary">
+              {w.stakeholders}
+              {canConfirm && <span className="text-fg-muted"> ({w.alignHint})</span>}
+            </dt>
+            <dd className="mt-1">
+              <StakeholderToggles t={t} l={l} w={w} />
             </dd>
           </div>
         )}
@@ -437,9 +514,29 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
           <fieldset>
             <legend className="field-label">{w.stakeholders}</legend>
             <div className="flex flex-wrap gap-2">
-              {[...new Set([...stakeholderList.map((p) => p.name), ...chosen])].map((name) =>
+              {stakeholderChoices.map((name) =>
                 chip(nameIn(stakeholderList, name, l), chosen.includes(name), () => setChosen(chosen.includes(name) ? chosen.filter((x) => x !== name) : [...chosen, name])),
               )}
+            </div>
+            <div className="mt-2 flex gap-2">
+              <input
+                aria-label={w.otherStakeholder}
+                className="field h-10"
+                dir="auto"
+                maxLength={80}
+                placeholder={w.otherStakeholder}
+                value={other}
+                onChange={(e) => setOther(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    addOther()
+                  }
+                }}
+              />
+              <Button size="sm" variant="outline" className="h-10 shrink-0" icon={<Plus size={16} aria-hidden />} disabled={!other.trim()} onClick={addOther}>
+                {w.add}
+              </Button>
             </div>
           </fieldset>
           <div className="flex gap-2">
@@ -607,6 +704,13 @@ export function Office({ onSignIn, onSignOut }: { onSignIn: () => void; onSignOu
   const thisWeek = isoDate(weekStart(now))
   const nextWeek = isoDate(addDays(weekStart(now), 7))
   const counts = [items.filter((t) => t.confirmations.length === 0).length, items.filter((t) => t.confirmations.length === 1).length, items.filter((t) => t.confirmations.length >= 2).length]
+  // the stakeholders of later (or undated) open items still to align with: the office sees them too
+  const later = useMemo(() => {
+    const shown = new Set(items.map((t) => t.id))
+    return (state?.tasks ?? [])
+      .filter((t) => !shown.has(t.id) && isOpen(t) && t.stakeholders.some((s) => !s.confirmed))
+      .sort((x, y) => (x.end || '9999').localeCompare(y.end || '9999') || numbers.get(x.id)! - numbers.get(y.id)!)
+  }, [state, items, numbers])
 
   return (
     <div dir={l === 'en' ? 'ltr' : 'rtl'} lang={l} className="min-h-screen bg-page">
@@ -664,6 +768,30 @@ export function Office({ onSignIn, onSignOut }: { onSignIn: () => void; onSignOu
                   ))
                 ) : (
                   <Card className="text-center text-fg-tertiary">{w.empty}</Card>
+                )}
+                {later.length > 0 && (
+                  <section aria-labelledby="later-title">
+                    <h2 id="later-title" className="text-md font-medium text-fg-secondary">
+                      {w.laterTitle}
+                    </h2>
+                    <p className="mb-3 mt-0.5 text-xs text-fg-tertiary">{w.laterNote}</p>
+                    <ul className="flex flex-col divide-y divide-line-subtle rounded-xl border border-line-subtle bg-surface shadow-xsm">
+                      {later.map((t) => (
+                        <li key={t.id} className="flex flex-col gap-2 p-4 sm:flex-row sm:items-start sm:gap-4">
+                          <div className="min-w-0 sm:w-64 sm:shrink-0">
+                            <p className="text-xs font-medium text-brand">{t.end ? dayLong(parseDate(t.end)!, l) : w.noDate}</p>
+                            <p className="mt-0.5 text-sm font-medium">
+                              <span className="me-1.5 font-ui tabular text-fg-tertiary">{num(numbers.get(t.id) ?? 0, l)}.</span>
+                              <bdi dir="rtl" lang="ar">
+                                {t.title}
+                              </bdi>
+                            </p>
+                          </div>
+                          <StakeholderToggles t={t} l={l} w={w} />
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
                 )}
               </div>
               <Leave l={l} w={w} />

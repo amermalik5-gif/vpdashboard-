@@ -1,7 +1,6 @@
 import { Router, type Request, type Response } from 'express'
 import {
   AVAILABILITY_KINDS,
-  choosesStakeholders,
   confirms,
   editsAll,
   EXPECTATIONS,
@@ -505,11 +504,12 @@ api.patch(
       const allowed: readonly string[] = limit === 'office' ? OFFICE_FIELDS : TEAM_FIELDS
       if (Object.keys(diff).some((k) => !allowed.includes(k))) return res.status(403).json({ error: ROLE_LIMITS[limit] })
     }
-    // the stakeholders are chosen by the VP or his office; the team only ticks those that confirmed
-    if ('stakeholders' in diff && !choosesStakeholders(role)) {
-      const was = before.stakeholders.map((x) => x.name)
-      const now = (diff.stakeholders as Stakeholder[]).map((x) => x.name)
-      if (!same(was, now)) throw new Invalid('الجهات المعنية يختارها نائب الرئيس أو مكتبه. يستطيع الفريق تأكيد كل جهة فقط.')
+    // the team adds and changes the stakeholders (2 Dec 2026); confirming one is for the VP's office,
+    // which aligns with them (and the VP and the admin): a new one starts unconfirmed, the others keep theirs
+    if ('stakeholders' in diff && !confirms(role)) {
+      const was = new Map(before.stakeholders.map((x) => [x.name, x.confirmed]))
+      if ((diff.stakeholders as Stakeholder[]).some((x) => x.confirmed !== (was.get(x.name) ?? false)))
+        throw new Invalid('تأكيد الجهات المعنية لمكتب النائب، فهو من ينسّق معها. يستطيع الفريق إضافة الجهات وتغييرها.')
     }
     if ('parentId' in diff) checkParent(before.id, diff.parentId)
     // a new planned date needs confirming again

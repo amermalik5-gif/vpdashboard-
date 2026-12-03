@@ -42,7 +42,10 @@ export interface OutputLink {
   final: boolean
 }
 
-/** «الجهات المعنية»: chosen by the VP or his office; the team ticks each one once it confirms. */
+/**
+ * «الجهات المعنية»: added and changed by anyone who edits the item (2 Dec 2026: the team too);
+ * each one is confirmed by the VP's office, which aligns with it.
+ */
 export interface Stakeholder {
   name: string
   confirmed: boolean
@@ -200,15 +203,13 @@ export const TEAM_FIELDS = ['effort', 'progress', 'status', 'ready', 'start', 'o
 export const OFFICE_FIELDS = ['end', 'attendees', 'stakeholders', 'officeNotes', 'ccCoordinated'] as const
 /** Why an account can't make a change, by level. */
 export const ROLE_LIMITS: Record<'team' | 'office', string> = {
-  team: 'حساب الفريق يحدّث حقول الفريق فقط: الجهد ونسبة الإنجاز والحالة وجاهز للإطلاق والتنسيق وتأكيد الجهات المعنية وملاحظات الفريق والمسؤول والراعي وجزء من وتاريخ البدء وروابط المخرجات وتاريخ الإطلاق الفعلي.',
+  team: 'حساب الفريق يحدّث حقول الفريق فقط: الجهد ونسبة الإنجاز والحالة وجاهز للإطلاق والتنسيق والجهات المعنية وملاحظات الفريق والمسؤول والراعي وجزء من وتاريخ البدء وروابط المخرجات وتاريخ الإطلاق الفعلي.',
   office: 'حساب مكتب النائب يؤكد المواعيد فقط: تاريخ الإطلاق المخطط والحضور والجهات المعنية والتنسيق وملاحظات المكتب.',
 }
 /** May change every field, add, delete, drag and confirm the VP's values. */
 export const editsAll = (role: Role | undefined | null) => role === 'vp' || role === 'admin'
-/** May confirm appointments and enter leave: the VP's office, the VP and the admin. */
+/** May confirm appointments and stakeholders, and enter leave: the VP's office, the VP and the admin. */
 export const confirms = (role: Role | undefined | null) => role === 'office' || editsAll(role)
-/** May choose an item's attendees and stakeholders. */
-export const choosesStakeholders = confirms
 
 /** «نسبة الإنجاز» stages the team agreed on (24 Nov 2026): a button for each in the form. */
 export const PROGRESS_STAGES: { pct: number; name: string }[] = [

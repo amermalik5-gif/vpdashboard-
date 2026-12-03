@@ -327,13 +327,12 @@ export const DEFAULT_SETTINGS: Settings = {
     { name: 'القطاع الأوسط', en: 'Central Sector' },
     { name: 'إدارة الأصول', en: 'Asset Management' },
   ],
-  // who attends, and whose leave the VP's office enters, by rank: Al-Mandeel is an EVP (one of the
-  // President's deputies), Abu Abdulmohsen is the VP whose board this is
+  // who attends, and whose leave the VP's office enters: by title, never by name (2 Dec 2026), the
+  // same three titles as the board's levels
   people: [
     { name: 'الرئيس التنفيذي', en: 'The President (CEO)' },
-    { name: 'المنديل (نائب الرئيس التنفيذي)', en: 'Al-Mandeel (EVP)' },
-    { name: 'نواب الرئيس التنفيذي الآخرون', en: 'The other EVPs' },
-    { name: 'أبو عبدالمحسن (نائب الرئيس)', en: 'Abu Abdulmohsen (VP)' },
+    { name: 'نائب الرئيس التنفيذي', en: 'The EVP' },
+    { name: 'نائب الرئيس', en: 'The VP' },
   ],
   eventTypes: [
     { id: 'award', name: 'جائزة' },
@@ -508,6 +507,36 @@ migrate('people-titles', () => {
     // an English name the admin changed is kept
     const next = old.map((p) => (RENAME[p.name] ? { name: RENAME[p.name].name, en: p.en === RENAME[p.name].oldEn ? RENAME[p.name].en : p.en } : p))
     if (JSON.stringify(next) !== row.value) {
+      setSetting('people', next)
+      audit({ entity: 'settings', entityId: 'people', entityTitle: 'الإعدادات', action: 'update', field: 'people', old, new: next, by: 'النظام' })
+    }
+  }
+  for (const t of listTasks()) {
+    if (!t.attendees.some((a) => a in RENAME)) continue
+    const next = t.attendees.map(to)
+    db.prepare('UPDATE tasks SET attendees = ? WHERE id = ?').run(JSON.stringify(next), t.id)
+    audit({ entity: 'task', entityId: t.id, entityTitle: t.title, action: 'update', field: 'attendees', old: t.attendees, new: next, by: 'النظام' })
+  }
+  for (const a of listAvailability()) if (a.person in RENAME) db.prepare('UPDATE availability SET person = ? WHERE id = ?').run(to(a.person), a.id)
+})
+
+// 2 Dec 2026, later: titles only, no names, and no «other EVPs». The two titled names are renamed
+// wherever they were used; «نواب الرئيس التنفيذي الآخرون» leaves the saved list, and any item or
+// leave entry that already used it keeps it as it was.
+migrate('people-by-title', () => {
+  const RENAME: Record<string, { name: string; en: string; oldEn: string }> = {
+    'المنديل (نائب الرئيس التنفيذي)': { name: 'نائب الرئيس التنفيذي', en: 'The EVP', oldEn: 'Al-Mandeel (EVP)' },
+    'أبو عبدالمحسن (نائب الرئيس)': { name: 'نائب الرئيس', en: 'The VP', oldEn: 'Abu Abdulmohsen (VP)' },
+  }
+  const DROP = 'نواب الرئيس التنفيذي الآخرون'
+  const to = (n: string) => RENAME[n]?.name ?? n
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'people'").get() as { value: string } | undefined
+  if (row) {
+    const old = JSON.parse(row.value) as { name: string; en: string }[]
+    const next = old
+      .filter((p) => p.name !== DROP)
+      .map((p) => (RENAME[p.name] ? { name: RENAME[p.name].name, en: p.en === RENAME[p.name].oldEn ? RENAME[p.name].en : p.en } : p))
+    if (next.length && JSON.stringify(next) !== row.value) {
       setSetting('people', next)
       audit({ entity: 'settings', entityId: 'people', entityTitle: 'الإعدادات', action: 'update', field: 'people', old, new: next, by: 'النظام' })
     }
