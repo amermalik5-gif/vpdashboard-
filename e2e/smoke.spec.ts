@@ -1019,8 +1019,8 @@ test('progress stages and the approval note fill in the form', async ({ page, re
   await page.goto('/')
   await signIn(page, { username: 'noor', password: 'noor-pass-1' })
   await page.locator('table').getByRole('button', { name: 'بند بمراحل الإنجاز', exact: true }).click()
-  await page.getByRole('group', { name: 'مراحل الإنجاز' }).getByRole('button', { name: /اعتماد أبو ريان/ }).click()
-  await expect(page.getByLabel('نسبة الإنجاز', { exact: true })).toHaveValue('90')
+  await page.getByRole('group', { name: 'مراحل الإنجاز' }).getByRole('button', { name: /اعتماد المدير العام/ }).click()
+  await expect(page.getByLabel('نسبة الإنجاز', { exact: true })).toHaveValue('80')
   await page.getByRole('button', { name: 'ملاحظة اعتماد' }).click()
   await page.getByLabel('ما الذي اعتُمد').selectOption('الفيديو')
   await page.getByRole('button', { name: 'إدراج الملاحظة' }).click()
@@ -1031,7 +1031,7 @@ test('progress stages and the approval note fill in the form', async ({ page, re
       const t = (await tasksOf(request)).find((x) => x.id === a.id)!
       return `${t.progress}|${String(t.teamNotes).startsWith('تم اعتماد الفيديو من النائب بتاريخ')}`
     })
-    .toBe('90|true')
+    .toBe('80|true')
   await request.delete(`/api/tasks/${a.id}`)
 })
 
