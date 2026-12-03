@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { fmtDate, fmtTime, toArabicDigits } from '@/lib/format'
 import { parseDate } from '@/lib/schedule'
-import { AVAILABILITY_KINDS, EXPECTATIONS, FIELD_NAMES, ITEM_KINDS, ROLES, TASK_STATUSES, type AuditEntry, type Availability, type Expectation, type ItemKind, type Person, type Role, type Stakeholder, type TaskStatus } from '@/lib/types'
+import { AVAILABILITY_KINDS, CONFIRM_KINDS, confirmChange, EXPECTATIONS, readConfirmations, FIELD_NAMES, ITEM_KINDS, ROLES, TASK_STATUSES, type AuditEntry, type Availability, type Expectation, type ItemKind, type Person, type Role, type Stakeholder, type TaskStatus } from '@/lib/types'
 
 type Names = { labelName: (id: string) => string; titleOf: (id: string) => string }
 
@@ -17,7 +17,7 @@ function show(field: string, v: unknown, { labelName, titleOf }: Names): string 
   if (field === 'stakeholders' && Array.isArray(v))
     return cut((v as Stakeholder[]).map((s) => `${s.name}${s.confirmed ? ' (أكدت)' : ''}`).join('، '))
   if ((field === 'stakeholderList' || field === 'people') && Array.isArray(v)) return cut((v as Person[]).map((p) => p.name).join('، '))
-  if (field === 'confirmations' && Array.isArray(v)) return v.length === 0 ? 'غير مؤكد' : v.length === 1 ? 'التأكيد الأول' : 'مؤكد مرتين'
+  if (field === 'confirmations' && Array.isArray(v)) return v.length === 0 ? 'غير مؤكد' : readConfirmations(v).map((c) => CONFIRM_KINDS[c.kind].ar).join('، ')
   if (field === 'ccCoordinated') return v ? 'تم التنسيق' : 'لم يتم التنسيق'
   if (field === 'expectation') return EXPECTATIONS[v as Expectation]?.name ?? String(v)
   if (field === 'progress') return `${toArabicDigits(Number(v))}٪`
@@ -62,10 +62,9 @@ function sentence(a: AuditEntry, names: Names) {
   }
   if (a.entity === 'availability') return `${a.action === 'create' ? 'أضاف' : a.action === 'delete' ? 'حذف' : 'استرجع'} ${leave(a)}`
   if (a.field === 'confirmations' && a.entity === 'task') {
-    const n = Array.isArray(a.new) ? a.new.length : 0
-    const o = Array.isArray(a.old) ? a.old.length : 0
-    if (n > o) return `أكّد موعد البند «${a.entityTitle}» (${n === 1 ? 'التأكيد الأول' : 'التأكيد الثاني'})`
-    return `ألغى تأكيد موعد البند «${a.entityTitle}»`
+    const { added, removed } = confirmChange(a.old, a.new)
+    if (added.length) return `أكّد موعد البند «${a.entityTitle}» (${added.map((c) => CONFIRM_KINDS[c.kind].ar).join('، ')})`
+    return `ألغى تأكيد موعد البند «${a.entityTitle}»${removed.length === 1 ? ` (${CONFIRM_KINDS[removed[0].kind].ar})` : ''}`
   }
   const what = a.entity === 'settings' ? settingName(a.field) : `${KIND[a.entity]} «${a.entityTitle}»`
   switch (a.action) {

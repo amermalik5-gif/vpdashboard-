@@ -1,6 +1,9 @@
 import { Router, type Request, type Response } from 'express'
 import {
   AVAILABILITY_KINDS,
+  CONFIRM_KINDS,
+  CONFIRM_ORDER,
+  readConfirmations,
   confirms,
   editsAll,
   EXPECTATIONS,
@@ -16,6 +19,7 @@ import {
   type Availability,
   type AvailabilityKind,
   type Confirmation,
+  type ConfirmKind,
   type EventItem,
   type Option,
   type Person,
@@ -325,7 +329,7 @@ api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
     t.ccCoordinated ? 'نعم' : 'لا',
     t.stakeholders.map((x) => `${x.name} (${x.confirmed ? 'أكدت' : 'لم تؤكد'})`).join('، '),
     t.attendees.join('، '),
-    t.confirmations.length ? `${t.confirmations.length} من ٢` : '',
+    t.confirmations.map((c) => CONFIRM_KINDS[c.kind].ar).join('، '),
     t.officeNotes,
     t.draft ? 'نعم' : 'لا',
     t.updatedBy,
@@ -337,14 +341,12 @@ api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
   res.type('text/csv; charset=utf-8').send(csv)
 })
 
-/** The confirmations kept in a backup (at most two, each with who, when and the date confirmed). */
+/** The confirmations kept in a backup (with the VP and with the stakeholder, each with who, when and the date). */
 function cleanConfirmations(v: unknown): Confirmation[] {
-  if (!Array.isArray(v)) return []
-  return v.slice(0, 2).flatMap((c) => {
-    const x = c as Partial<Confirmation>
-    const d = typeof x?.date === 'string' && DATE.test(x.date) && realDay(x.date) ? x.date : ''
-    if (!d || typeof x.at !== 'number' || !Number.isFinite(x.at)) return []
-    return [{ by: typeof x.by === 'string' ? x.by.trim().slice(0, 60) : '', at: x.at, date: d }]
+  return readConfirmations(Array.isArray(v) ? v.slice(0, 2) : []).flatMap((c) => {
+    const d = DATE.test(c.date) && realDay(c.date) ? c.date : ''
+    if (!d || !c.at) return []
+    return [{ ...c, by: c.by.trim().slice(0, 60), date: d }]
   })
 }
 
@@ -538,8 +540,9 @@ api.get('/tasks/:id/history', requireEditor, (req, res) => {
 })
 
 /*
- * «تأكيد الموعد» (24 Nov 2026): the VP's office confirms the planned date, a first and a second time.
- * `undo` takes back the latest confirmation. Each one goes into the item's log.
+ * «تأكيد الموعد»: the VP's office confirms the planned date with the VP and with the stakeholder
+ * (`kind`: vp / owner, 3 Dec 2026), in either order; `undo` takes one back. Without a kind (older
+ * screens): the next one, or the latest. Each one goes into the item's log.
  */
 api.post(
   '/tasks/:id/confirm',
@@ -550,14 +553,21 @@ api.post(
     const before = store.getTask(req.params.id)
     if (!before) return res.status(404).json({ error: 'لم تعد هذه المهمة موجودة.' })
     const undo = !!req.body?.undo
+    const asked = req.body?.kind
+    if (asked != null && !(asked in CONFIRM_KINDS)) throw new Invalid('نوع تأكيد غير معروف.')
+    const has = (k: ConfirmKind) => before.confirmations.some((c) => c.kind === k)
     let next: Confirmation[]
     if (undo) {
       if (!before.confirmations.length) throw new Invalid('هذا الموعد غير مؤكد بعد.')
-      next = before.confirmations.slice(0, -1)
+      const kind = (asked as ConfirmKind | undefined) ?? before.confirmations[before.confirmations.length - 1].kind
+      if (!has(kind)) throw new Invalid(`لم يتم «${CONFIRM_KINDS[kind].ar}» بعد.`)
+      next = before.confirmations.filter((c) => c.kind !== kind)
     } else {
       if (!before.end) throw new Invalid('لا يوجد تاريخ إطلاق مخطط لتأكيده. حدّد التاريخ أولًا.')
-      if (before.confirmations.length >= 2) throw new Invalid('أُكّد هذا الموعد مرتين بالفعل.')
-      next = [...before.confirmations, { by, at: Date.now(), date: before.end }]
+      const kind = (asked as ConfirmKind | undefined) ?? CONFIRM_ORDER.find((k) => !has(k))
+      if (!kind) throw new Invalid('أُكّد هذا الموعد مع النائب ومع صاحب المصلحة بالفعل.')
+      if (has(kind)) throw new Invalid(`تم «${CONFIRM_KINDS[kind].ar}» بالفعل.`)
+      next = [...before.confirmations, { kind, by, at: Date.now(), date: before.end }].sort((a, b) => CONFIRM_ORDER.indexOf(a.kind) - CONFIRM_ORDER.indexOf(b.kind))
     }
     store.db.transaction(() => {
       store.updateRow('tasks', before.id, { confirmations: next }, by)

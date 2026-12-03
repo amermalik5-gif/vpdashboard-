@@ -51,12 +51,42 @@ export interface Stakeholder {
   confirmed: boolean
 }
 
-/** «تأكيد الموعد»: the VP's office confirms the planned date, twice (a first and a second confirmation). */
+/**
+ * «تأكيد الموعد» (3 Dec 2026): the VP's office confirms the planned date with the VP and with the
+ * stakeholder («صاحب المصلحة»), each once, in either order.
+ */
+export type ConfirmKind = 'vp' | 'owner'
+export const CONFIRM_KINDS: Record<ConfirmKind, { ar: string; en: string }> = {
+  vp: { ar: 'التأكيد مع النائب', en: 'Confirm with the VP' },
+  owner: { ar: 'التأكيد مع صاحب المصلحة', en: 'Confirm with the business owner' },
+}
+export const CONFIRM_ORDER: ConfirmKind[] = ['vp', 'owner']
 export interface Confirmation {
+  kind: ConfirmKind
   by: string
   at: number
   /** the planned date that was confirmed */
   date: string
+}
+/** What changed between two lists of confirmations: the ones added and the ones taken back. */
+export function confirmChange(old: unknown, next: unknown) {
+  const was = readConfirmations(old)
+  const now = readConfirmations(next)
+  return { added: now.filter((c) => !was.some((x) => x.kind === c.kind)), removed: was.filter((x) => !now.some((c) => c.kind === x.kind)) }
+}
+
+/**
+ * Confirmations as saved, also in the change log: those from before 3 Dec 2026 have no kind, and the
+ * first and second confirmations then become the VP's and the stakeholder's. One per kind.
+ */
+export function readConfirmations(v: unknown): Confirmation[] {
+  if (!Array.isArray(v)) return []
+  const out: Confirmation[] = []
+  v.forEach((c: Partial<Confirmation>, i) => {
+    const kind: ConfirmKind = c?.kind === 'vp' || c?.kind === 'owner' ? c.kind : CONFIRM_ORDER[i] ?? 'owner'
+    if (!out.some((x) => x.kind === kind)) out.push({ kind, by: String(c?.by ?? ''), at: Number(c?.at) || 0, date: String(c?.date ?? '') })
+  })
+  return out
 }
 
 /** A person on the lists of attendees and of leave (the President, the deputies…), in Arabic and English. */
@@ -129,7 +159,7 @@ export interface Task {
   stakeholders: Stakeholder[]
   /** «الحضور»: who attends (the President, deputies…), from Settings.people */
   attendees: string[]
-  /** «تأكيد الموعد»: up to two confirmations of the planned date; a new date clears them */
+  /** «تأكيد الموعد»: with the VP and with the stakeholder, each at most once; a new date clears them */
   confirmations: Confirmation[]
   /** «ملاحظات مكتب النائب»: the office's latest note on the appointment */
   officeNotes: string

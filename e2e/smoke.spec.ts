@@ -1070,11 +1070,20 @@ test('the VP’s office confirms appointments of the next three weeks, in Arabic
   await expect(page.locator('div[dir="ltr"][lang="en"]')).toHaveCount(1)
   await expect(card).toContainText('Is this date confirmed?')
   await expect(card).toContainText('Not confirmed')
-  await card.getByRole('button', { name: 'Confirm', exact: true }).click()
-  await expect(card).toContainText('Confirmed once (1 of 2)')
-  await card.getByRole('button', { name: 'Confirm again' }).click()
-  await expect(card).toContainText('Confirmed twice')
-  await expect(card).toContainText('Second confirmation: حميرة')
+  // with the VP and with the business owner, in either order
+  await card.getByRole('button', { name: 'Confirm with the business owner' }).click()
+  await expect(card.getByRole('button', { name: 'Confirm with the business owner' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(card).toContainText('Confirmed with the business owner: حميرة')
+  await card.getByRole('button', { name: 'Confirm with the VP' }).click()
+  await expect(card).toContainText('Confirmed with both')
+  await expect(card).toContainText('Confirmed with the VP: حميرة')
+  // pressed again, that confirmation comes off; pressed once more, it is back
+  await card.getByRole('button', { name: 'Confirm with the VP' }).click()
+  await expect(card.getByRole('button', { name: 'Confirm with the VP' })).toHaveAttribute('aria-pressed', 'false')
+  await expect(card).not.toContainText('Confirmed with both')
+  await card.getByRole('button', { name: 'Confirm with the VP' }).click()
+  await expect(card).toContainText('Confirmed with both')
+  expect((await page.request.post(`/api/tasks/${soon.id}/confirm`, { data: { kind: 'someone' } })).status()).toBe(400)
 
   // a new date with a reason: the confirmations start over, and the reason is the office's note
   await card.getByRole('button', { name: 'Change date' }).click()

@@ -2,7 +2,7 @@ import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { AuditEntry, Availability, Confirmation, EventItem, NewFields, OutputLink, Role, Settings, Stakeholder, Task, UserInfo } from '../src/lib/types.ts'
+import { readConfirmations, type AuditEntry, type Availability, type EventItem, type NewFields, type OutputLink, type Role, type Settings, type Stakeholder, type Task, type UserInfo } from '../src/lib/types.ts'
 import { AWARD_TITLES, AWARDS_OCT31, realItems, SAMPLE_TITLES, seed } from './seed.ts'
 
 const FILE = process.env.DATABASE_PATH ?? (process.env.NODE_ENV === 'production' ? '/data/vp.db' : './data/vp.db')
@@ -110,7 +110,7 @@ const toTask = (r: Row): Task => ({
   ccCoordinated: !!r.cc_coordinated,
   stakeholders: list<Stakeholder>(r.stakeholders).map((x) => ({ name: x.name ?? '', confirmed: !!x.confirmed })),
   attendees: list<string>(r.attendees),
-  confirmations: list<Confirmation>(r.confirmations),
+  confirmations: readConfirmations(list(r.confirmations)),
   officeNotes: (r.office_notes ?? '') as string,
   draft: !!r.draft,
   position: r.position as number,

@@ -2,7 +2,7 @@ import type { HistoryEntry } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { fmtDate, fmtTime, toArabicDigits } from '@/lib/format'
 import { parseDate } from '@/lib/schedule'
-import type { Confirmation, Stakeholder } from '@/lib/types'
+import { CONFIRM_KINDS, confirmChange, type Stakeholder } from '@/lib/types'
 
 const day = (v: unknown) => (typeof v === 'string' && parseDate(v) ? fmtDate(parseDate(v)!) : '')
 const list = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
@@ -38,13 +38,10 @@ function line(h: HistoryEntry): { what: string; text: string; tone: 'vp' | 'offi
     case 'actualEnd':
       return { what: 'تاريخ الإطلاق الفعلي', text: day(h.new), tone: 'team' }
     case 'confirmations': {
-      const was = list<Confirmation>(h.old)
-      const now = list<Confirmation>(h.new)
-      if (now.length > was.length) {
-        const c = now[now.length - 1]
-        return { what: 'تأكيد الموعد', text: `${now.length === 1 ? 'التأكيد الأول' : 'التأكيد الثاني'} لموعد ${day(c.date)}`, tone: 'office' }
-      }
-      return { what: 'تأكيد الموعد', text: now.length ? 'أُلغي التأكيد الثاني' : 'أُلغي تأكيد الموعد', tone: 'office' }
+      // with the VP or with the stakeholder (the first and second confirmations of before 3 Dec 2026)
+      const { added, removed } = confirmChange(h.old, h.new)
+      if (added.length) return { what: 'تأكيد الموعد', text: added.map((c) => `${CONFIRM_KINDS[c.kind].ar} لموعد ${day(c.date)}`).join('؛ '), tone: 'office' }
+      return { what: 'تأكيد الموعد', text: removed.length === 1 ? `أُلغي ${CONFIRM_KINDS[removed[0].kind].ar}` : 'أُلغي تأكيد الموعد', tone: 'office' }
     }
     case 'attendees':
       return { what: 'الحضور', text: list<string>(h.new).join('، '), tone: 'office' }

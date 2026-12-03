@@ -12,7 +12,7 @@ import { cn } from '@/lib/cn'
 import { fmtDate, fmtDay, fmtWhen, fmtTime, toArabicDigits } from '@/lib/format'
 import { arabicCheck } from '@/lib/forms'
 import { addDays, chosenStatus, coordWarnings, isoDate, isReady, itemNumbers, needsReason, parseDate, progressPatch, STATUS, stakeholdersConfirmed, statusOf, statusPatch, today, type Status } from '@/lib/schedule'
-import { EXPECTATIONS, ITEM_KINDS, PROGRESS_STAGES, TASK_STATUSES, type Expectation, type ItemKind, type OutputLink, type Stakeholder, type Task } from '@/lib/types'
+import { CONFIRM_KINDS, EXPECTATIONS, ITEM_KINDS, PROGRESS_STAGES, TASK_STATUSES, type Expectation, type ItemKind, type OutputLink, type Stakeholder, type Task } from '@/lib/types'
 
 /** Fields the VP sets (the shaded group); changing one confirms a seeded draft. */
 const VP_FIELDS = ['priority', 'urgency', 'expectation', 'label', 'kind', 'end'] as const
@@ -480,7 +480,7 @@ export function TaskSheet() {
                     ? task && task.end && f.end !== task.end
                       ? 'تاريخ جديد: يؤكده مكتب النائب من جديد.'
                       : 'لم يؤكد مكتب النائب الموعد بعد.'
-                    : confirmations.map((c, i) => `${i === 0 ? 'التأكيد الأول' : 'التأكيد الثاني'}: ${c.by}، ${fmtDay(new Date(c.at))}`).join('؛ ')}
+                    : confirmations.map((c) => `${CONFIRM_KINDS[c.kind].ar}: ${c.by}، ${fmtDay(new Date(c.at))}`).join('؛ ')}
                 </span>
               </p>
             )}
