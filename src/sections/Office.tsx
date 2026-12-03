@@ -15,7 +15,7 @@ import { addDays, isOpen, isReady, isoDate, itemNumbers, parseDate, today, weekS
 import { AVAILABILITY_KINDS, ITEM_KINDS, type Availability, type AvailabilityKind, type ItemKind, type Person, type Task } from '@/lib/types'
 
 /**
- * «تأكيد المواعيد» (24 Nov 2026): the page of Abu Abdulmohsen's office (Humaira and Reem). Only the
+ * «تأكيد المواعيد» (24 Nov 2026): the page of the VP's office (his assistants). Only the
  * launches and events of the next three weeks (the President's office plans a week at a time), each
  * with its planned date, who attends and «هل الموعد مؤكد؟», with Confirm / Change date / Add note.
  * Every action goes into the item's log. Beside them, the leave and availability of the President,
