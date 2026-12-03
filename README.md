@@ -17,7 +17,7 @@
 - **تأكيد المواعيد** (`/office`، لمكتب نائب الرئيس، بالعربية أو الإنجليزية):
   - تعرض الإطلاقات والفعاليات المخطط لها في الأسابيع الثلاثة القادمة فقط.
   - لكل بند: تاريخه المخطط، والحضور، و«هل الموعد مؤكد؟».
-  - الأزرار: تأكيد (أول وثانٍ)، وتغيير التاريخ مع السبب، وإضافة ملاحظة، والحضور والجهات. كل إجراء يُسجَّل في سجل البند، والتاريخ الجديد يحتاج تأكيدًا من جديد.
+  - الأزرار: «التأكيد مع النائب» و«التأكيد مع صاحب المصلحة» (بأي ترتيب، والضغط مرة أخرى يلغي التأكيد)، وتغيير التاريخ مع السبب، وإضافة ملاحظة، والحضور والجهات. كل إجراء يُسجَّل في سجل البند، والتاريخ الجديد يحتاج تأكيدًا من جديد.
   - يؤكد المكتب كل جهة معنية بالضغط عليها بعد التنسيق معها، وتظهر تحت المواعيد البنود اللاحقة (أو بلا تاريخ) التي فيها جهات لم يؤكدها بعد.
   - بجانبها إجازات الرئيس التنفيذي ونائب الرئيس التنفيذي ونائب الرئيس وارتباطاتهم، وتظهر عند الحضور في أي موعد تقع فيه.
 - **سجل التعديلات** (للمشرف فقط): يُسجَّل فيه من غيّر ماذا ومتى، باسم صاحب الحساب.
@@ -105,7 +105,7 @@ All routes are under `/api`. Writes need a signed-in account (an httpOnly `vp_se
 | GET | `/state`, `/stream` | everyone (`state.user` is the signed-in account, or null) |
 | PATCH | `/tasks/:id` | any account; a team account only effort, progress, status, ready, start, owner, teamNotes, links, sponsor, actualEnd, parentId, ccCoordinated and stakeholders (adding and changing them, not confirming them); the VP's office only end, attendees, stakeholders, officeNotes and ccCoordinated. A new `end` clears the confirmations (rate limited) |
 | GET | `/tasks/:id/history` | any account: that item's log (notes and directions, the office's notes, planned and actual dates, confirmations, attendees, coordination checks) |
-| POST | `/tasks/:id/confirm` `{undo?}` | the VP's office, the VP and the admin: confirm the planned date (twice at most) or take back the latest confirmation |
+| POST | `/tasks/:id/confirm` `{kind: vp \| owner, undo?}` | the VP's office, the VP and the admin: confirm the planned date with the VP or with the stakeholder (each once, either order), or take one back |
 | GET | `/availability` | any account (also in `/state` for signed-in accounts; empty for visitors) |
 | POST, DELETE | `/availability`, `/availability/:id` | the VP's office, the VP and the admin |
 | POST, DELETE | `/tasks`, `/tasks/:id`, `/tasks/:id/move`; POST `/events`, PATCH `/events/:id` | the VP and the admin (rate limited) |

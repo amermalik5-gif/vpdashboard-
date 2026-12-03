@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { CalendarCheck, CalendarClock, Check, Languages, LayoutDashboard, LogIn, LogOut, MessageSquarePlus, Plus, Trash2, TriangleAlert, Undo2, UsersRound } from 'lucide-react'
+import { CalendarCheck, CalendarClock, Check, Languages, LayoutDashboard, LogIn, LogOut, MessageSquarePlus, Plus, Trash2, TriangleAlert, UsersRound } from 'lucide-react'
 import pattern from '@/assets/brand/bg-pattern.webp'
 import logoWhite from '@/assets/brand/logos/logo-white-horizontal-ar.svg'
 import { DateInput } from '@/components/DateInput'
@@ -12,7 +12,7 @@ import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { fmtDay, fmtTime, toArabicDigits } from '@/lib/format'
 import { addDays, isOpen, isReady, isoDate, itemNumbers, parseDate, today, weekStart } from '@/lib/schedule'
-import { AVAILABILITY_KINDS, ITEM_KINDS, type Availability, type AvailabilityKind, type ItemKind, type Person, type Task } from '@/lib/types'
+import { AVAILABILITY_KINDS, CONFIRM_ORDER, ITEM_KINDS, type Availability, type AvailabilityKind, type ConfirmKind, type ItemKind, type Person, type Task } from '@/lib/types'
 
 /**
  * «تأكيد المواعيد» (24 Nov 2026): the page of the VP's office (his assistants). Only the
@@ -49,17 +49,17 @@ const T = {
     thisWeek: 'هذا الأسبوع',
     nextWeek: 'الأسبوع القادم',
     empty: 'لا إطلاقات أو فعاليات مخطط لها في الأسابيع الثلاثة القادمة.',
-    stats: { total: 'خلال ٣ أسابيع', none: 'غير مؤكدة', once: 'مؤكدة مرة', twice: 'مؤكدة مرتين' },
+    stats: { total: 'خلال ٣ أسابيع', none: 'غير مؤكدة', partly: 'مؤكدة جزئيًا', both: 'مؤكدة مع الطرفين' },
     planned: 'التاريخ المخطط',
     attendees: 'الحضور',
     stakeholders: 'الجهات المعنية',
     noAttendees: 'لم يُحدَّد الحضور بعد',
     question: 'هل الموعد مؤكد؟',
-    state: ['غير مؤكد', 'مؤكد مرة (١ من ٢)', 'مؤكد مرتين'],
-    nth: ['التأكيد الأول', 'التأكيد الثاني'],
-    confirm: 'تأكيد الموعد',
-    confirmAgain: 'تأكيد ثانٍ',
-    undo: 'تراجع عن آخر تأكيد',
+    state: { none: 'غير مؤكد', vp: 'مؤكد مع النائب', owner: 'مؤكد مع صاحب المصلحة', both: 'مؤكد مع الطرفين' },
+    // the two confirmations (3 Dec 2026), in either order
+    kinds: { vp: 'التأكيد مع النائب', owner: 'التأكيد مع صاحب المصلحة' },
+    record: { vp: 'التأكيد مع النائب', owner: 'التأكيد مع صاحب المصلحة' },
+    undoHint: 'تم. اضغط مرة أخرى لإلغاء هذا التأكيد',
     changeDate: 'تغيير التاريخ',
     addNote: 'إضافة ملاحظة',
     people: 'الحضور والجهات',
@@ -74,8 +74,8 @@ const T = {
     partOf: (x: string) => `جزء من «${x}»`,
 
     done: {
-      confirm: 'أُكّد الموعد',
-      undo: 'أُلغي آخر تأكيد',
+      confirm: { vp: 'تم التأكيد مع النائب', owner: 'تم التأكيد مع صاحب المصلحة' },
+      undo: { vp: 'أُلغي التأكيد مع النائب', owner: 'أُلغي التأكيد مع صاحب المصلحة' },
       date: 'تغيّر التاريخ: يؤكده المكتب من جديد',
       note: 'حُفظت الملاحظة',
       people: 'حُفظ الحضور والجهات',
@@ -117,17 +117,16 @@ const T = {
     thisWeek: 'This week',
     nextWeek: 'Next week',
     empty: 'Nothing is planned in the next three weeks.',
-    stats: { total: 'In 3 weeks', none: 'Not confirmed', once: 'Confirmed once', twice: 'Confirmed twice' },
+    stats: { total: 'In 3 weeks', none: 'Not confirmed', partly: 'Partly confirmed', both: 'Confirmed with both' },
     planned: 'Planned date',
     attendees: 'Attendees',
     stakeholders: 'Stakeholders',
     noAttendees: 'No attendees set yet',
     question: 'Is this date confirmed?',
-    state: ['Not confirmed', 'Confirmed once (1 of 2)', 'Confirmed twice'],
-    nth: ['First confirmation', 'Second confirmation'],
-    confirm: 'Confirm',
-    confirmAgain: 'Confirm again',
-    undo: 'Undo last confirmation',
+    state: { none: 'Not confirmed', vp: 'Confirmed with the VP', owner: 'Confirmed with the business owner', both: 'Confirmed with both' },
+    kinds: { vp: 'Confirm with the VP', owner: 'Confirm with the business owner' },
+    record: { vp: 'Confirmed with the VP', owner: 'Confirmed with the business owner' },
+    undoHint: 'Done. Press again to remove this confirmation',
     changeDate: 'Change date',
     addNote: 'Add note',
     people: 'Attendees & stakeholders',
@@ -142,8 +141,8 @@ const T = {
     partOf: (x: string) => `Part of «${x}»`,
 
     done: {
-      confirm: 'Date confirmed',
-      undo: 'Last confirmation undone',
+      confirm: { vp: 'Confirmed with the VP', owner: 'Confirmed with the business owner' },
+      undo: { vp: 'Confirmation with the VP removed', owner: 'Confirmation with the business owner removed' },
       date: 'Date changed: confirm it again',
       note: 'Note saved',
       people: 'Attendees and stakeholders saved',
@@ -298,6 +297,8 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
   const leave = state?.availability ?? []
   const main = t.parentId ? state?.tasks.find((x) => x.id === t.parentId) : undefined
   const c = t.confirmations.length
+  const has = (k: ConfirmKind) => t.confirmations.some((x) => x.kind === k)
+  const where = c >= 2 ? 'both' : c === 0 ? 'none' : t.confirmations[0].kind
   const open = panel?.id === t.id ? panel.kind : null
   const [date, setDate] = useState(t.end)
   const [text, setText] = useState('')
@@ -342,6 +343,10 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
   }
   const d = parseDate(t.end)!
   const tone = c === 0 ? 'warning' : c === 1 ? 'info' : 'success'
+  const toggle = (k: ConfirmKind) => {
+    const undo = has(k)
+    void run(() => api.confirm(t.id, k, undo), undo ? w.done.undo[k] : w.done.confirm[k])
+  }
   const chip = (name: string, on: boolean, toggle: () => void) => (
     <label key={name} className={cn('inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors duration-fast', on ? 'border-brand font-medium text-brand' : 'border-line-subtle text-fg-secondary hover:border-blue-200')}>
       <input type="checkbox" className="h-4 w-4 accent-[var(--nwc-blue-500)]" checked={on} onChange={toggle} />
@@ -379,7 +384,7 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
           <p className="text-xs text-fg-tertiary">{w.question}</p>
           <Badge tone={tone} className="mt-1 gap-1">
             {c > 0 && <CalendarCheck size={14} aria-hidden />}
-            {w.state[c]}
+            {w.state[where]}
           </Badge>
         </div>
       </div>
@@ -419,9 +424,9 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
 
       {(c > 0 || t.officeNotes) && (
         <div className="mt-3 flex flex-col gap-1 border-t border-line-subtle pt-3 text-xs text-fg-secondary">
-          {t.confirmations.map((x, i) => (
-            <p key={i}>
-              <span className="font-medium text-success-700">{w.nth[i]}</span>: <bdi>{x.by}</bdi>
+          {t.confirmations.map((x) => (
+            <p key={x.kind}>
+              <span className="font-medium text-success-700">{w.record[x.kind]}</span>: <bdi>{x.by}</bdi>
               {l === 'en' ? ', ' : '، '}
               {when(x.at, l)}
             </p>
@@ -439,10 +444,25 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
 
       {canConfirm && (
         <div className="mt-4 flex flex-wrap gap-2">
-          {c < 2 && (
-            <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => void run(() => api.confirm(t.id), w.done.confirm)}>
-              {c === 0 ? w.confirm : w.confirmAgain}
-            </Button>
+          {/* one button per confirmation, in either order: green once done, pressed again it comes off */}
+          {CONFIRM_ORDER.map((k) =>
+            has(k) ? (
+              <button
+                key={k}
+                type="button"
+                aria-pressed
+                title={w.undoHint}
+                onClick={() => toggle(k)}
+                className="inline-flex h-9 select-none items-center justify-center gap-2 whitespace-nowrap rounded-md border border-success-500 bg-success-50 px-3.5 text-sm font-medium text-success-700 transition-colors duration-fast hover:bg-success-100"
+              >
+                <CalendarCheck size={16} aria-hidden />
+                <span>{w.kinds[k]}</span>
+              </button>
+            ) : (
+              <Button key={k} size="sm" aria-pressed={false} icon={<Check size={16} aria-hidden />} onClick={() => toggle(k)}>
+                {w.kinds[k]}
+              </Button>
+            ),
           )}
           <Button size="sm" variant="outline" icon={<CalendarClock size={16} aria-hidden />} aria-expanded={open === 'date'} onClick={() => setPanel(open === 'date' ? null : { id: t.id, kind: 'date' })}>
             {w.changeDate}
@@ -453,11 +473,6 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
           <Button size="sm" variant="ghost" icon={<UsersRound size={16} aria-hidden />} aria-expanded={open === 'people'} onClick={() => setPanel(open === 'people' ? null : { id: t.id, kind: 'people' })}>
             {w.people}
           </Button>
-          {c > 0 && (
-            <Button size="sm" variant="ghost" className="text-fg-secondary" icon={<Undo2 size={16} aria-hidden />} onClick={() => void run(() => api.confirm(t.id, true), w.done.undo)}>
-              {w.undo}
-            </Button>
-          )}
         </div>
       )}
 
@@ -703,6 +718,7 @@ export function Office({ onSignIn, onSignOut }: { onSignIn: () => void; onSignOu
   }, [items])
   const thisWeek = isoDate(weekStart(now))
   const nextWeek = isoDate(addDays(weekStart(now), 7))
+  // not confirmed, confirmed with one of the two, confirmed with both
   const counts = [items.filter((t) => t.confirmations.length === 0).length, items.filter((t) => t.confirmations.length === 1).length, items.filter((t) => t.confirmations.length >= 2).length]
   // the stakeholders of later (or undated) open items still to align with: the office sees them too
   const later = useMemo(() => {
@@ -728,8 +744,8 @@ export function Office({ onSignIn, onSignOut }: { onSignIn: () => void; onSignOu
                 {[
                   { n: items.length, name: w.stats.total },
                   { n: counts[0], name: w.stats.none, hot: true },
-                  { n: counts[1], name: w.stats.once },
-                  { n: counts[2], name: w.stats.twice },
+                  { n: counts[1], name: w.stats.partly },
+                  { n: counts[2], name: w.stats.both },
                 ].map((s) => (
                   <div key={s.name} className="min-w-0 rounded-lg border border-white/15 bg-white/[0.07] px-3 py-2 md:min-w-[104px]">
                     <dt className="text-2xs leading-tight text-white/75">{s.name}</dt>
