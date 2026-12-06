@@ -1,5 +1,5 @@
 import { toArabicDigits } from './format'
-import { EXPECTATIONS, TASK_STATUSES, type Task, type TaskStatus } from './types'
+import { EXPECTATIONS, TASK_STATUSES, type Comment, type Task, type TaskStatus } from './types'
 
 /* ---------- dates (local, day precision) ---------- */
 export const parseDate = (s: string): Date | null => {
@@ -80,10 +80,13 @@ export const progressPatch = (t: Task, progress: number): Partial<Task> =>
 export const hasDate = (t: Task) => !!t.end || !!t.expectation
 /** Open, dated, not launched yet (no actual launch date), and its day has passed. */
 export const isOverdue = (t: Task, now = today()) => isOpen(t) && !t.actualEnd && hasDate(t) && span(t)[1] < now
-/** Red or amber with no word from the team on why (18 Nov 2026: every red or amber item says why). */
-export const needsReason = (t: Task) => {
+/**
+ * Red or amber with no word from the team on why (18 Nov 2026: every red or amber item says why).
+ * Since 6 Dec 2026 the why is a comment by the team (or the admin): the VP's and his office's don't count.
+ */
+export const needsReason = (t: Task, comments: Comment[] = []) => {
   const s = statusOf(t)
-  return (s === 'late' || s === 'at-risk') && !t.teamNotes.trim()
+  return (s === 'late' || s === 'at-risk') && !comments.some((c) => c.role !== 'vp' && c.role !== 'office')
 }
 /**
  * «جاهز للإطلاق» with the coordination still open (24 Nov 2026): a warning only, never a block.

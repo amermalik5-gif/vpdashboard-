@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AuditEntry, Availability, BoardState, ConfirmKind, EventItem, Role, Settings, Task, UserInfo } from './types'
+import type { AuditEntry, Availability, BoardState, Comment, ConfirmKind, EventItem, Role, Settings, Task, UserInfo } from './types'
 
 /** One entry of an item's log (see server/db.ts HISTORY_FIELDS). */
 export interface HistoryEntry {
@@ -45,6 +45,9 @@ export const api = {
   history: (id: string) => call<HistoryEntry[]>('GET', `/tasks/${id}/history`),
   /** «تأكيد الموعد» with the VP or with the stakeholder, or take one back */
   confirm: (id: string, kind: ConfirmKind, undo = false) => call<Task>('POST', `/tasks/${id}/confirm`, { kind, undo }),
+  /** «التعليقات»: add one to an item; delete one's own (the admin, any) */
+  addComment: (taskId: string, body: string) => call<Comment>('POST', `/tasks/${taskId}/comments`, { body }),
+  deleteComment: (id: string) => call<void>('DELETE', `/comments/${id}`),
   addAvailability: (a: Pick<Availability, 'person' | 'kind' | 'from' | 'to' | 'note'>) => call<Availability>('POST', '/availability', a),
   deleteAvailability: (id: string) => call<void>('DELETE', `/availability/${id}`),
   addEvent: (e: Partial<EventItem>) => call<EventItem>('POST', '/events', e),

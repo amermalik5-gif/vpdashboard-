@@ -17,6 +17,7 @@ import {
   TASK_STATUSES,
   TEAM_FIELDS,
   type Availability,
+  type Comment,
   type AvailabilityKind,
   type Confirmation,
   type ConfirmKind,
@@ -252,7 +253,9 @@ api.get('/state', (req, res) => {
     tasks: store.listTasks(),
     events: store.listEvents(),
     settings: store.getSettings(),
-    user: u && { name: u.name, role: u.role },
+    // comments are seen like the notes were: by everyone with the link
+    comments: store.listComments(),
+    user: u && { id: u.id, name: u.name, role: u.role },
     isAdmin: u?.role === 'admin',
     // leave isn't for every visitor with the link
     availability: u ? store.listAvailability() : [],
@@ -285,6 +288,7 @@ api.get('/backup', requireAdmin, (_req, res) => {
     tasks: store.listTasks(),
     events: store.listEvents(),
     availability: store.listAvailability(),
+    comments: store.listComments(),
     audit: store.allAudit(),
   }
   res.set('Content-Disposition', `attachment; filename="vp-dashboard-backup-${stamp()}.json"`)
@@ -301,9 +305,12 @@ const csvCell = (v: unknown) => {
 api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
   const { labels } = store.getSettings()
   const labelName = (id: string) => labels.find((l) => l.id === id)?.name ?? id
-  const head = ['المهمة / الفعالية', 'النوع', 'الفئة', 'المستوى', 'درجة الأهمية', 'مستوى الاستعجال', 'المدة المتوقعة', 'الجهد', 'نسبة الإنجاز', 'الحالة', 'جاهز للإطلاق', 'تاريخ البدء', 'التاريخ', 'تاريخ الإطلاق الفعلي', 'المسؤول', 'الراعي (المدير العام)', 'جزء من', 'المخرج النهائي المطلوب', 'توجيهات نائب الرئيس', 'ملاحظات الفريق', 'روابط المخرجات', 'التنسيق مع الاتصال المؤسسي', 'الجهات المعنية', 'الحضور', 'تأكيد الموعد', 'ملاحظات مكتب النائب', 'بانتظار التأكيد', 'آخر تعديل بواسطة', 'آخر تعديل (بتوقيت الرياض)']
+  const head = ['المهمة / الفعالية', 'النوع', 'الفئة', 'المستوى', 'درجة الأهمية', 'مستوى الاستعجال', 'المدة المتوقعة', 'الجهد', 'نسبة الإنجاز', 'الحالة', 'جاهز للإطلاق', 'تاريخ البدء', 'التاريخ', 'تاريخ الإطلاق الفعلي', 'المسؤول', 'الراعي (المدير العام)', 'جزء من', 'المخرج النهائي المطلوب', 'التعليقات', 'روابط المخرجات', 'التنسيق مع الاتصال المؤسسي', 'الجهات المعنية', 'الحضور', 'تأكيد الموعد', 'بانتظار التأكيد', 'آخر تعديل بواسطة', 'آخر تعديل (بتوقيت الرياض)']
   const all = store.listTasks()
   const titleOf = (id: string) => all.find((x) => x.id === id)?.title ?? ''
+  // each item's comments, oldest first: «الاسم (الوقت): التعليق»
+  const comments = new Map<string, string[]>()
+  for (const c of store.listComments()) comments.set(c.taskId, [...(comments.get(c.taskId) ?? []), `${c.by} (${riyadhTime(c.at)}): ${c.body}`])
   const rows = all.map((t) => [
     t.title,
     t.kind ? ITEM_KINDS[t.kind] : '',
@@ -323,14 +330,12 @@ api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
     t.sponsor,
     t.parentId ? titleOf(t.parentId) : '',
     t.outputs.join('، '),
-    t.notes,
-    t.teamNotes,
+    (comments.get(t.id) ?? []).join('\n'),
     t.links.map((l) => `${[l.type, l.name, l.final ? 'نهائي' : 'مسودة'].filter(Boolean).join('، ')}: ${l.url}`).join('\n'),
     t.ccCoordinated ? 'نعم' : 'لا',
     t.stakeholders.map((x) => `${x.name} (${x.confirmed ? 'أكدت' : 'لم تؤكد'})`).join('، '),
     t.attendees.join('، '),
     t.confirmations.map((c) => CONFIRM_KINDS[c.kind].ar).join('، '),
-    t.officeNotes,
     t.draft ? 'نعم' : 'لا',
     t.updatedBy,
     riyadhTime(t.updatedAt),
@@ -340,6 +345,23 @@ api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
   res.set('Content-Disposition', `attachment; filename="vp-dashboard-tasks-${stamp()}.csv"`)
   res.type('text/csv; charset=utf-8').send(csv)
 })
+
+/** One comment from a backup (its item must be in the same file, or it is dropped on display). */
+function cleanComment(raw: unknown, unique: (v: unknown) => string): Comment {
+  const r = (raw ?? {}) as Record<string, unknown>
+  const body = str(r.body, 2000, 'التعليق')
+  if (!body) throw new Invalid('تعليق فارغ في الملف.')
+  const role = typeof r.role === 'string' && r.role in ROLES ? (r.role as Role) : ''
+  return {
+    id: unique(r.id),
+    taskId: str(r.taskId, 64, 'التعليق'),
+    body,
+    by: str(r.by, 60, 'التعليق') || 'غير معروف',
+    byId: str(r.byId, 64, 'التعليق'),
+    role,
+    at: typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : Date.now(),
+  }
+}
 
 /** The confirmations kept in a backup (with the VP and with the stakeholder, each with who, when and the date). */
 function cleanConfirmations(v: unknown): Confirmation[] {
@@ -356,7 +378,7 @@ api.post(
   requireAdmin,
   handle((req, res) => {
     const by = editor(req)
-    const b = req.body as { app?: unknown; format?: unknown; tasks?: unknown; events?: unknown; availability?: unknown; settings?: Partial<Settings> }
+    const b = req.body as { app?: unknown; format?: unknown; tasks?: unknown; events?: unknown; availability?: unknown; comments?: unknown; settings?: Partial<Settings> }
     if (!b || b.app !== 'vp-dashboard' || b.format !== 1 || !Array.isArray(b.tasks) || !Array.isArray(b.events) || !b.settings)
       throw new Invalid('هذا الملف ليس نسخة احتياطية من هذه اللوحة.')
     if (b.tasks.length > 2000 || b.events.length > 2000) throw new Invalid('الملف أكبر من المتوقع.')
@@ -391,6 +413,8 @@ api.post(
       }
     })
     // backups made before 24 Nov 2026 have no leave entries
+    // backups made before 6 Dec 2026 have no comments: the items' note boxes become them, as on the server
+    const comments = Array.isArray(b.comments) ? b.comments.slice(0, 20_000).map((raw) => cleanComment(raw, unique)) : null
     const availability = (Array.isArray(b.availability) ? b.availability : []).slice(0, 2000).map((raw) => {
       const r = raw as Record<string, unknown>
       return { ...cleanAvailability(raw, null), id: unique(r.id), createdAt: num(r.createdAt), updatedAt: num(r.updatedAt), updatedBy: who(r.updatedBy) }
@@ -422,6 +446,7 @@ api.post(
       store.db.prepare('DELETE FROM tasks').run()
       store.db.prepare('DELETE FROM events').run()
       store.db.prepare('DELETE FROM availability').run()
+      store.deleteAllComments()
       for (const a of availability) store.insertAvailability(a, by)
       for (const t of tasks)
         store.insertTask(
@@ -431,6 +456,8 @@ api.post(
       // events from backups made before events and tasks were merged become items of type «فعالية»
       for (const e of events)
         store.insertTask({ id: e.id, createdAt: e.createdAt, title: e.name, kind: 'event', category: '', label: '', priority: null, urgency: null, expectation: '', effort: null, progress: 0, start: '', end: e.date ?? '', owner: '', notes: e.notes ?? '', draft: e.draft, updatedAt: e.updatedAt, updatedBy: e.updatedBy }, by)
+      if (comments) for (const c of comments) store.insertComment(c)
+      else for (const t of store.listTasks()) store.notesToComments(t)
       for (const [k, v] of Object.entries(settings)) store.setSetting(k as keyof Settings, v)
       store.audit({ entity: 'settings', entityId: 'backup', entityTitle: 'استرجاع نسخة احتياطية', action: 'restore', field: '', old: null, new: { tasks: tasks.length, events: events.length, availability: availability.length }, by })
     })()
@@ -575,6 +602,48 @@ api.post(
     })()
     changed()
     res.json(store.getTask(before.id))
+  }),
+)
+
+/*
+ * «التعليقات» (6 Dec 2026): every signed-in account comments on an item (the VP, the team, the VP's
+ * office). A comment isn't edited; its writer, or the admin, deletes it. Both go into the change log.
+ */
+api.post(
+  '/tasks/:id/comments',
+  requireEditor,
+  writes,
+  handle((req, res) => {
+    const u = currentUser(req)!
+    const t = store.getTask(req.params.id)
+    if (!t) return res.status(404).json({ error: 'لم تعد هذه المهمة موجودة.' })
+    const body = str(req.body?.body, 2000, 'التعليق')
+    if (!body) throw new Invalid('اكتب التعليق أولًا.')
+    const c = store.db.transaction(() => {
+      const c = store.insertComment({ taskId: t.id, body, by: u.name, byId: u.id, role: u.role })
+      store.audit({ entity: 'comment', entityId: c.id, entityTitle: t.title, action: 'create', field: '', old: null, new: c, by: u.name })
+      return c
+    })()
+    changed()
+    res.status(201).json(c)
+  }),
+)
+
+api.delete(
+  '/comments/:id',
+  requireEditor,
+  writes,
+  handle((req, res) => {
+    const u = currentUser(req)!
+    const c = store.getComment(req.params.id)
+    if (!c) return res.status(404).json({ error: 'لم يعد هذا التعليق موجودًا.' })
+    if (u.role !== 'admin' && (!c.byId || c.byId !== u.id)) return res.status(403).json({ error: 'يحذف التعليقَ كاتبُه أو المشرف فقط.' })
+    store.db.transaction(() => {
+      store.deleteComment(c.id)
+      store.audit({ entity: 'comment', entityId: c.id, entityTitle: store.getTask(c.taskId)?.title ?? 'بند محذوف', action: 'delete', field: '', old: c, new: null, by: u.name })
+    })()
+    changed()
+    res.status(204).end()
   }),
 )
 
@@ -802,6 +871,17 @@ api.post(
     const entry = store.getAudit(Number(req.params.id))
     if (!entry) return res.status(404).json({ error: 'لم يُعثر على هذا التعديل.' })
     if (entry.field === 'user') throw new Invalid('تعديلات الحسابات لا تُسترجع من السجل. عدّل الحساب من قائمة المستخدمين.')
+    if (entry.entity === 'comment') {
+      // a deleted comment can come back, as it was
+      if (entry.action !== 'delete') throw new Invalid('التعليقات لا تُعدَّل. يُسترجع التعليق المحذوف فقط.')
+      if (store.getComment(entry.entityId)) throw new Invalid('هذا التعليق موجود بالفعل.')
+      store.db.transaction(() => {
+        store.insertComment(entry.old as Comment)
+        store.audit({ ...entry, action: 'restore', old: entry.new, new: entry.old, by })
+      })()
+      changed()
+      return res.json({ ok: true })
+    }
     if (entry.entity === 'availability') {
       // a deleted leave entry can come back; anything else is changed on the VP's office page
       if (entry.action !== 'delete') throw new Invalid('أضِف قيود الإجازات أو احذفها من صفحة مكتب النائب.')

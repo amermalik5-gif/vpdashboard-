@@ -207,7 +207,7 @@ export interface Settings {
 
 export interface AuditEntry {
   id: number
-  entity: 'task' | 'event' | 'settings' | 'availability'
+  entity: 'task' | 'event' | 'settings' | 'availability' | 'comment'
   entityId: string
   entityTitle: string
   action: 'create' | 'update' | 'delete' | 'restore'
@@ -264,12 +264,31 @@ export interface UserInfo {
   lastLoginAt: number | null
 }
 
+/**
+ * «التعليقات» (6 Dec 2026): one thread per item for everyone (the VP, the team, the VP's office), in
+ * place of the three note boxes. A comment is never edited; its writer or the admin can delete it.
+ */
+export interface Comment {
+  id: string
+  taskId: string
+  body: string
+  /** the writer's name, as the change log shows it */
+  by: string
+  /** the writer's account ('' for the notes moved in from the note boxes) */
+  byId: string
+  /** the writer's level when writing (the notes moved in: vp, team or office by box) */
+  role: Role | ''
+  at: number
+}
+
 export interface BoardState {
   tasks: Task[]
   events: EventItem[]
   settings: Settings
+  /** every item's comments, oldest first */
+  comments: Comment[]
   /** who is signed in; null = a visitor, who can only view */
-  user: { name: string; role: Role } | null
+  user: { id: string; name: string; role: Role } | null
   isAdmin: boolean
   /** leave and availability (signed-in accounts only: the President's leave isn't for every visitor) */
   availability: Availability[]

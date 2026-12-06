@@ -61,7 +61,7 @@ function line(h: HistoryEntry): { what: string; text: string; tone: 'vp' | 'offi
 export function ItemLog({ entries }: { entries: HistoryEntry[] }) {
   return (
     <details open className="rounded-xl border border-line-subtle bg-surface p-4">
-      <summary className="cursor-pointer text-sm font-medium">سجل الملاحظات والتحديثات ({toArabicDigits(entries.length)})</summary>
+      <summary className="cursor-pointer text-sm font-medium">سجل التحديثات ({toArabicDigits(entries.length)})</summary>
       <ol className="mt-3 flex max-h-[28rem] flex-col gap-3 overflow-y-auto">
         {entries.map((h, i) => {
           const l = line(h)
