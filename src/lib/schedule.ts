@@ -82,11 +82,11 @@ export const hasDate = (t: Task) => !!t.end || !!t.expectation
 export const isOverdue = (t: Task, now = today()) => isOpen(t) && !t.actualEnd && hasDate(t) && span(t)[1] < now
 /**
  * Red or amber with no word from the team on why (18 Nov 2026: every red or amber item says why).
- * Since 6 Dec 2026 the why is a comment by the team (or the admin): the VP's and his office's don't count.
+ * Since 6 Dec 2026 the why is a comment in «ملاحظات الفريق»; the VP's directions don't count.
  */
 export const needsReason = (t: Task, comments: Comment[] = []) => {
   const s = statusOf(t)
-  return (s === 'late' || s === 'at-risk') && !comments.some((c) => c.role !== 'vp' && c.role !== 'office')
+  return (s === 'late' || s === 'at-risk') && !comments.some((c) => c.thread === 'team')
 }
 /**
  * «جاهز للإطلاق» with the coordination still open (24 Nov 2026): a warning only, never a block.

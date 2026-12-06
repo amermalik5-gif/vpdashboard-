@@ -16,6 +16,9 @@ import {
   TASK_FIELDS,
   TASK_STATUSES,
   TEAM_FIELDS,
+  THREADS,
+  threadOfRole,
+  writesIn,
   type Availability,
   type Comment,
   type AvailabilityKind,
@@ -28,6 +31,7 @@ import {
   type Settings,
   type Stakeholder,
   type Task,
+  type Thread,
 } from '../src/lib/types.ts'
 import * as store from './db.ts'
 import { snapshot } from './backup.ts'
@@ -305,12 +309,15 @@ const csvCell = (v: unknown) => {
 api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
   const { labels } = store.getSettings()
   const labelName = (id: string) => labels.find((l) => l.id === id)?.name ?? id
-  const head = ['المهمة / الفعالية', 'النوع', 'الفئة', 'المستوى', 'درجة الأهمية', 'مستوى الاستعجال', 'المدة المتوقعة', 'الجهد', 'نسبة الإنجاز', 'الحالة', 'جاهز للإطلاق', 'تاريخ البدء', 'التاريخ', 'تاريخ الإطلاق الفعلي', 'المسؤول', 'الراعي (المدير العام)', 'جزء من', 'المخرج النهائي المطلوب', 'التعليقات', 'روابط المخرجات', 'التنسيق مع الاتصال المؤسسي', 'الجهات المعنية', 'الحضور', 'تأكيد الموعد', 'بانتظار التأكيد', 'آخر تعديل بواسطة', 'آخر تعديل (بتوقيت الرياض)']
+  const head = ['المهمة / الفعالية', 'النوع', 'الفئة', 'المستوى', 'درجة الأهمية', 'مستوى الاستعجال', 'المدة المتوقعة', 'الجهد', 'نسبة الإنجاز', 'الحالة', 'جاهز للإطلاق', 'تاريخ البدء', 'التاريخ', 'تاريخ الإطلاق الفعلي', 'المسؤول', 'الراعي (المدير العام)', 'جزء من', 'المخرج النهائي المطلوب', 'توجيهات نائب الرئيس', 'ملاحظات الفريق', 'روابط المخرجات', 'التنسيق مع الاتصال المؤسسي', 'الجهات المعنية', 'الحضور', 'تأكيد الموعد', 'بانتظار التأكيد', 'آخر تعديل بواسطة', 'آخر تعديل (بتوقيت الرياض)']
   const all = store.listTasks()
   const titleOf = (id: string) => all.find((x) => x.id === id)?.title ?? ''
-  // each item's comments, oldest first: «الاسم (الوقت): التعليق»
+  // each item's comments in each part, oldest first: «الاسم (الوقت): التعليق»
   const comments = new Map<string, string[]>()
-  for (const c of store.listComments()) comments.set(c.taskId, [...(comments.get(c.taskId) ?? []), `${c.by} (${riyadhTime(c.at)}): ${c.body}`])
+  for (const c of store.listComments()) {
+    const k = `${c.taskId}|${c.thread}`
+    comments.set(k, [...(comments.get(k) ?? []), `${c.by} (${riyadhTime(c.at)}): ${c.body}`])
+  }
   const rows = all.map((t) => [
     t.title,
     t.kind ? ITEM_KINDS[t.kind] : '',
@@ -330,7 +337,8 @@ api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
     t.sponsor,
     t.parentId ? titleOf(t.parentId) : '',
     t.outputs.join('، '),
-    (comments.get(t.id) ?? []).join('\n'),
+    (comments.get(`${t.id}|vp`) ?? []).join('\n'),
+    (comments.get(`${t.id}|team`) ?? []).join('\n'),
     t.links.map((l) => `${[l.type, l.name, l.final ? 'نهائي' : 'مسودة'].filter(Boolean).join('، ')}: ${l.url}`).join('\n'),
     t.ccCoordinated ? 'نعم' : 'لا',
     t.stakeholders.map((x) => `${x.name} (${x.confirmed ? 'أكدت' : 'لم تؤكد'})`).join('، '),
@@ -355,6 +363,7 @@ function cleanComment(raw: unknown, unique: (v: unknown) => string): Comment {
   return {
     id: unique(r.id),
     taskId: str(r.taskId, 64, 'التعليق'),
+    thread: r.thread === 'vp' || r.thread === 'team' ? r.thread : threadOfRole(role),
     body,
     by: str(r.by, 60, 'التعليق') || 'غير معروف',
     byId: str(r.byId, 64, 'التعليق'),
@@ -606,8 +615,9 @@ api.post(
 )
 
 /*
- * «التعليقات» (6 Dec 2026): every signed-in account comments on an item (the VP, the team, the VP's
- * office). A comment isn't edited; its writer, or the admin, deletes it. Both go into the change log.
+ * Comments (6 Dec 2026): in the VP's part («توجيهات نائب الرئيس»: the VP, his office, the admin) or the
+ * team's («ملاحظات الفريق»: the team, the VP, the admin). A comment isn't edited; its writer, or the
+ * admin, deletes it. Both go into the change log.
  */
 api.post(
   '/tasks/:id/comments',
@@ -617,10 +627,13 @@ api.post(
     const u = currentUser(req)!
     const t = store.getTask(req.params.id)
     if (!t) return res.status(404).json({ error: 'لم تعد هذه المهمة موجودة.' })
-    const body = str(req.body?.body, 2000, 'التعليق')
+    const thread: Thread = req.body?.thread === 'vp' || req.body?.thread === 'team' ? req.body.thread : threadOfRole(u.role)
+    if (!writesIn(u.role, thread))
+      return res.status(403).json({ error: thread === 'vp' ? 'يكتب «توجيهات نائب الرئيس» نائب الرئيس ومكتبه.' : 'يكتب «ملاحظات الفريق» الفريق ونائب الرئيس.' })
+    const body = str(req.body?.body, 2000, THREADS[thread].name)
     if (!body) throw new Invalid('اكتب التعليق أولًا.')
     const c = store.db.transaction(() => {
-      const c = store.insertComment({ taskId: t.id, body, by: u.name, byId: u.id, role: u.role })
+      const c = store.insertComment({ taskId: t.id, thread, body, by: u.name, byId: u.id, role: u.role })
       store.audit({ entity: 'comment', entityId: c.id, entityTitle: t.title, action: 'create', field: '', old: null, new: c, by: u.name })
       return c
     })()

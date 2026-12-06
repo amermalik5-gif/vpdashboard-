@@ -64,9 +64,9 @@ const T = {
     addNote: 'إضافة تعليق',
     people: 'الحضور والجهات',
     newDate: 'التاريخ الجديد',
-    reason: 'السبب (يُضاف إلى تعليقات البند)',
+    reason: 'السبب (يُضاف إلى توجيهات نائب الرئيس في البند)',
     reasonPh: 'مثال: حسب جدول الرئيس',
-    note: 'تعليق (يراه الجميع في تعليقات البند)',
+    note: 'تعليق (يُضاف إلى توجيهات نائب الرئيس في البند)',
     movedTo: (d: string) => `تغيّر الموعد إلى ${d}`,
     notePh: 'مثال: بانتظار رد مكتب الرئيس',
     save: 'حفظ',
@@ -132,9 +132,9 @@ const T = {
     addNote: 'Add comment',
     people: 'Attendees & stakeholders',
     newDate: 'New date',
-    reason: "Reason (added to the item's comments)",
+    reason: "Reason (added to the VP's directions on the item)",
     reasonPh: "e.g. per the President's schedule",
-    note: "Comment (everyone sees it in the item's comments)",
+    note: "Comment (added to the VP's directions on the item)",
     movedTo: (d: string) => `Date moved to ${d}`,
     notePh: "e.g. waiting for the President's office",
     save: 'Save',
@@ -299,7 +299,8 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
   const leave = state?.availability ?? []
   const main = t.parentId ? state?.tasks.find((x) => x.id === t.parentId) : undefined
   const c = t.confirmations.length
-  const comments = commentsOf(t.id)
+  // the office writes in the VP's part of the item («توجيهات نائب الرئيس»)
+  const comments = commentsOf(t.id).filter((c) => c.thread === 'vp')
   const last = comments[comments.length - 1]
   const has = (k: ConfirmKind) => t.confirmations.some((x) => x.kind === k)
   const where = c >= 2 ? 'both' : c === 0 ? 'none' : t.confirmations[0].kind
@@ -336,12 +337,12 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
     // the reason goes into the item's comments, so everyone sees why the date moved
     const reason = text.trim()
     const moved = `${w.movedTo(dayShort(parseDate(date)!, l))}: ${reason}`
-    void run(() => api.updateTask(t.id, { end: date }).then((r) => (reason ? api.addComment(t.id, moved).then(() => r) : r))).then(done(w.done.date))
+    void run(() => api.updateTask(t.id, { end: date }).then((r) => (reason ? api.addComment(t.id, moved, 'vp').then(() => r) : r))).then(done(w.done.date))
   }
   const saveNote = (e: FormEvent) => {
     e.preventDefault()
     if (!text.trim()) return setPanel(null)
-    void run(() => api.addComment(t.id, text.trim())).then(done(w.done.note))
+    void run(() => api.addComment(t.id, text.trim(), 'vp')).then(done(w.done.note))
   }
   const savePeople = (e: FormEvent) => {
     e.preventDefault()

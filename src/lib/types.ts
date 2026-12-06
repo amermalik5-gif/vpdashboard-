@@ -265,12 +265,25 @@ export interface UserInfo {
 }
 
 /**
- * «التعليقات» (6 Dec 2026): one thread per item for everyone (the VP, the team, the VP's office), in
- * place of the three note boxes. A comment is never edited; its writer or the admin can delete it.
+ * Comments (6 Dec 2026), in place of the note boxes: each one posted on its own, never edited; its
+ * writer or the admin can delete it. Two lists per item, each in its part of the form: the VP's
+ * («توجيهات نائب الرئيس», also the VP's office) and the team's («ملاحظات الفريق»).
  */
+export type Thread = 'vp' | 'team'
+export const THREADS: Record<Thread, { name: string; one: string }> = {
+  vp: { name: 'توجيهات نائب الرئيس', one: 'توجيه' },
+  team: { name: 'ملاحظات الفريق', one: 'ملاحظة' },
+}
+/** Who writes in each list: the VP's side (the VP, his office, the admin); the team's (the team, the VP, the admin). */
+export const writesIn = (role: Role | undefined | null, thread: Thread) => (thread === 'vp' ? confirms(role) : role === 'team' || editsAll(role))
+/** The list a comment belongs to by its writer's level (comments from before the two lists). */
+export const threadOfRole = (role: Role | ''): Thread => (role === 'vp' || role === 'office' ? 'vp' : 'team')
+
 export interface Comment {
   id: string
   taskId: string
+  /** the VP's part or the team's part of the item */
+  thread: Thread
   body: string
   /** the writer's name, as the change log shows it */
   by: string

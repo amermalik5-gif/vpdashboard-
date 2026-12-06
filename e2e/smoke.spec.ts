@@ -103,7 +103,7 @@ test('the admin creates the VP’s account; the VP signs in, edits, and the log 
   await expect(vp.getByLabel('آخر تعليق — حفل نهاية السنة', { exact: true })).toContainText('يحدد المكان لاحقًا')
 
   await page.reload()
-  await expect(page.locator('#activity')).toContainText('نائب الرئيس علّق على البند «حفل نهاية السنة»')
+  await expect(page.locator('#activity')).toContainText('نائب الرئيس كتب في «ملاحظات الفريق» للبند «حفل نهاية السنة»')
   await expect(page.locator('#activity')).toContainText('المشرف أنشأ حساب «نائب الرئيس»')
 })
 
@@ -498,8 +498,8 @@ test('the team marks an item ready for launch: a star by it, and a tile that lis
   await page.getByLabel('المسؤول', { exact: true }).fill('نور')
   // it is overdue, and the VP's comment isn't the team's reason: the team writes one first
   await page.locator('#t-comment').fill('ننتظر موعدًا جديدًا من مكتب الرئيس')
-  await page.getByRole('button', { name: 'إضافة تعليق' }).click()
-  await expect(page.getByRole('list', { name: 'تعليقات البند' })).toContainText('ننتظر موعدًا جديدًا')
+  await page.getByRole('button', { name: 'إضافة ملاحظة' }).click()
+  await expect(page.getByRole('list', { name: 'ملاحظات الفريق' })).toContainText('ننتظر موعدًا جديدًا')
   await page.getByRole('button', { name: 'حفظ', exact: true }).click()
   await expect.poll(ready).toBe(false)
   await expect(tile.locator('dd')).toHaveText('٠')
@@ -789,21 +789,21 @@ test('the form asks for an owner, and for a reason when an item is red or amber'
   await expect(page.getByLabel(`تعليق جديد — ${title}`, { exact: true })).toHaveAttribute('placeholder', 'أضف السبب')
   // the form won't save without them
   await page.locator('table').getByRole('button', { name: title, exact: true }).click()
-  await expect(page.getByText('هذا البند بالأحمر أو البرتقالي: اكتب السبب في تعليق من الفريق.')).toBeVisible()
+  await expect(page.getByText('هذا البند بالأحمر أو البرتقالي: اكتب السبب في ملاحظات الفريق.')).toBeVisible()
   await page.getByRole('button', { name: 'حفظ', exact: true }).click()
   await expect(page.locator('#t-owner')).toHaveJSProperty('validationMessage', 'اكتب المسؤول عن البند: من يتابعه نائب الرئيس معه.')
   await page.locator('#t-owner').fill('أريج')
   await page.getByRole('button', { name: 'حفظ', exact: true }).click()
-  await expect(page.getByRole('alert').filter({ hasText: 'اكتب السبب في تعليق' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'اكتب السبب في ملاحظات الفريق' })).toBeVisible()
   await expect(page.locator('#t-comment')).toBeFocused()
   // the reason is a comment, posted at once
   await page.locator('#t-comment').fill('بانتظار اعتماد التصميم من المكتب')
-  await page.getByRole('button', { name: 'إضافة تعليق' }).click()
-  await expect(page.getByRole('list', { name: 'تعليقات البند' })).toContainText('بانتظار اعتماد التصميم من المكتب')
+  await page.getByRole('button', { name: 'إضافة ملاحظة' }).click()
+  await expect(page.getByRole('list', { name: 'ملاحظات الفريق' })).toContainText('بانتظار اعتماد التصميم من المكتب')
   await page.getByRole('button', { name: 'حفظ', exact: true }).click()
   await expect.poll(async () => (await tasksOf(request)).find((t) => t.id === made.id)!.owner).toBe('أريج')
   await expect(row.getByText('بلا مسؤول')).toHaveCount(0)
-  await expect(page.getByLabel(`تعليق جديد — ${title}`, { exact: true })).toHaveAttribute('placeholder', 'أضف تعليقًا')
+  await expect(page.getByLabel(`تعليق جديد — ${title}`, { exact: true })).toHaveAttribute('placeholder', 'أضف ملاحظة')
   await request.delete(`/api/tasks/${made.id}`)
 })
 
@@ -1043,7 +1043,7 @@ test('progress stages and the approval note fill in the form', async ({ page, re
   await page.getByLabel('ما الذي اعتُمد').selectOption('الفيديو')
   await page.getByRole('button', { name: 'إدراج الملاحظة' }).click()
   await expect(page.locator('#t-comment')).toHaveValue(/^تم اعتماد الفيديو من النائب بتاريخ /)
-  await page.getByRole('button', { name: 'إضافة تعليق' }).click()
+  await page.getByRole('button', { name: 'إضافة ملاحظة' }).click()
   await page.getByRole('button', { name: 'حفظ', exact: true }).click()
   await expect
     .poll(async () => {
@@ -1108,7 +1108,7 @@ test('the VP’s office confirms appointments of the next three weeks, in Arabic
   // a new date with a reason: the confirmations start over, and the reason is a comment
   await card.getByRole('button', { name: 'Change date' }).click()
   await card.getByLabel('New date').fill(iso(8))
-  await card.getByLabel("Reason (added to the item's comments)").fill('حسب جدول الرئيس')
+  await card.getByLabel("Reason (added to the VP's directions on the item)").fill('حسب جدول الرئيس')
   await card.getByRole('button', { name: 'Save' }).click()
   await expect(card).toContainText('Not confirmed')
   await expect(card).toContainText('حسب جدول الرئيس')
@@ -1123,7 +1123,7 @@ test('the VP’s office confirms appointments of the next three weeks, in Arabic
   expect(log.filter((e) => e.by === 'حميرة').map((e) => e.field)).toEqual(expect.arrayContaining(['confirmations', 'end']))
   // «Add comment»: on the item's comments, with the office's name
   await card.getByRole('button', { name: 'Add comment' }).click()
-  await card.getByLabel("Comment (everyone sees it in the item's comments)").fill('بانتظار رد مكتب الرئيس')
+  await card.getByLabel("Comment (added to the VP's directions on the item)").fill('بانتظار رد مكتب الرئيس')
   await card.getByRole('button', { name: 'Save' }).click()
   await expect(card).toContainText('Latest comment')
   await expect(card).toContainText('بانتظار رد مكتب الرئيس')
@@ -1151,42 +1151,51 @@ test('the VP’s office confirms appointments of the next three weeks, in Arabic
   await request.delete(`/api/tasks/${later.id}`)
 })
 
-test('comments: one thread per item, each with its writer and time; the writer or the admin deletes one', async ({ page, request, playwright }) => {
+test('comments: the VP’s directions and the team’s notes, each in its own part; the writer or the admin deletes one', async ({ page, request }) => {
   await apiSignIn(request)
   const a = await (await request.post('/api/tasks', { data: { title: 'بند بتعليقات', owner: 'نور' } })).json()
-  // the VP's directions, as the admin writes them here
-  expect((await request.post(`/api/tasks/${a.id}/comments`, { data: { body: 'أريد نسخة مختصرة' } })).status()).toBe(201)
+  // a direction in the VP's part, as the admin writes it here
+  expect((await request.post(`/api/tasks/${a.id}/comments`, { data: { body: 'أريد نسخة مختصرة', thread: 'vp' } })).status()).toBe(201)
   // visitors read the comments, but can't write any
-  expect((await page.request.post(`/api/tasks/${a.id}/comments`, { data: { body: 'زائر' } })).status()).toBe(401)
-  expect((await request.post(`/api/tasks/${a.id}/comments`, { data: { body: '   ' } })).status()).toBe(400)
+  expect((await page.request.post(`/api/tasks/${a.id}/comments`, { data: { body: 'زائر', thread: 'team' } })).status()).toBe(401)
+  expect((await request.post(`/api/tasks/${a.id}/comments`, { data: { body: '   ', thread: 'team' } })).status()).toBe(400)
 
   await page.goto('/')
   await signIn(page, { username: 'noor', password: 'noor-pass-1' })
+  // the team writes in its own part only
+  expect((await page.request.post(`/api/tasks/${a.id}/comments`, { data: { body: 'توجيه من الفريق', thread: 'vp' } })).status()).toBe(403)
   await page.locator('table').getByRole('button', { name: 'بند بتعليقات', exact: true }).click()
-  const thread = page.getByRole('list', { name: 'تعليقات البند' })
-  await expect(thread).toContainText('أريد نسخة مختصرة')
-  await expect(thread).toContainText('المشرف')
-  // posted at once, nothing overwritten: the first comment stays
-  await page.locator('#t-comment').fill('جاري العمل على النسخة المختصرة')
-  await page.getByRole('button', { name: 'إضافة تعليق' }).click()
-  await expect(thread.getByRole('listitem')).toHaveCount(2)
-  await expect(thread.getByRole('listitem').last()).toContainText('نور (الفريق)')
-  await expect(thread.getByRole('listitem').last()).toContainText('الفريق')
+  const vpPart = page.getByRole('group', { name: 'يحددها نائب الرئيس' })
+  const teamPart = page.getByRole('group', { name: 'يحدّثها الفريق' })
+  await expect(vpPart.getByRole('list', { name: 'توجيهات نائب الرئيس' })).toContainText('أريد نسخة مختصرة')
+  await expect(vpPart.getByLabel('توجيه جديد')).toHaveCount(0)
+  // posted at once, nothing overwritten
+  const notes = teamPart.getByRole('list', { name: 'ملاحظات الفريق' })
+  await teamPart.locator('#t-comment').fill('جاري العمل على النسخة المختصرة')
+  await teamPart.getByRole('button', { name: 'إضافة ملاحظة' }).click()
+  await expect(notes.getByRole('listitem')).toHaveCount(1)
+  await teamPart.locator('#t-comment').fill('النسخة الأولى جاهزة')
+  await teamPart.getByRole('button', { name: 'إضافة ملاحظة' }).click()
+  await expect(notes.getByRole('listitem')).toHaveCount(2)
+  await expect(notes.getByRole('listitem').last()).toContainText('نور (الفريق)')
+  // the team's notes stay out of the VP's part
+  await expect(vpPart.getByRole('list', { name: 'توجيهات نائب الرئيس' }).getByRole('listitem')).toHaveCount(1)
   // the team deletes its own comment only
-  await expect(thread.getByRole('listitem').first().getByRole('button', { name: 'حذف التعليق' })).toHaveCount(0)
+  await expect(vpPart.getByRole('button', { name: 'حذف التعليق' })).toHaveCount(0)
   const all = await commentsOf(request, a.id)
   expect((await page.request.delete(`/api/comments/${all[0].id}`)).status()).toBe(403)
-  await thread.getByRole('listitem').last().getByRole('button', { name: 'حذف التعليق' }).click()
-  await thread.getByRole('listitem').last().getByRole('button', { name: 'نعم' }).click()
-  await expect(thread.getByRole('listitem')).toHaveCount(1)
+  await notes.getByRole('listitem').last().getByRole('button', { name: 'حذف التعليق' }).click()
+  await notes.getByRole('listitem').last().getByRole('button', { name: 'نعم' }).click()
+  await expect(notes.getByRole('listitem')).toHaveCount(1)
   // the admin deletes any comment, and can bring a deleted one back from the change log
   expect((await request.delete(`/api/comments/${all[0].id}`)).status()).toBe(204)
   const audit = (await (await request.get('/api/audit?limit=20')).json()) as { id: number; entity: string; action: string; entityId: string }[]
   const gone = audit.find((e) => e.entity === 'comment' && e.action === 'delete' && e.entityId === all[0].id)!
   expect((await request.post(`/api/audit/${gone.id}/restore`)).status()).toBe(200)
-  expect((await commentsOf(request, a.id)).map((c) => c.body)).toEqual(['أريد نسخة مختصرة'])
-  // the spreadsheet has the comments
+  expect((await commentsOf(request, a.id)).map((c) => `${(c as { thread?: string }).thread}|${c.body}`)).toEqual(['vp|أريد نسخة مختصرة', 'team|جاري العمل على النسخة المختصرة'])
+  // the spreadsheet has both parts
   const csv = await (await request.get('/api/backup/tasks.csv')).text()
   expect(csv).toContain('أريد نسخة مختصرة')
+  expect(csv).toContain('جاري العمل على النسخة المختصرة')
   await request.delete(`/api/tasks/${a.id}`)
 })

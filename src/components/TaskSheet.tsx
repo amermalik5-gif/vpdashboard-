@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { CalendarCheck, ExternalLink, MessageSquare, Plus, Trash2, TriangleAlert, X } from 'lucide-react'
+import { CalendarCheck, ExternalLink, Plus, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Sheet } from '@/components/ui/Sheet'
@@ -330,7 +330,7 @@ export function TaskSheet() {
     // red or amber: the team says why in a comment before saving (18 Nov 2026; a comment since
     // 6 Dec 2026). The VP's own comments don't count as the reason, so his saves aren't held.
     if (editing.id && reasonNeeded && !canEditAll) {
-      toast('البند بالأحمر أو البرتقالي: اكتب السبب في تعليق، ثم احفظ.', 'error', 5000)
+      toast('البند بالأحمر أو البرتقالي: اكتب السبب في ملاحظات الفريق، ثم احفظ.', 'error', 5000)
       commentBox.current?.focus()
       return
     }
@@ -379,7 +379,6 @@ export function TaskSheet() {
   // red or amber: the team says why in a comment (18 Nov 2026; comments since 6 Dec 2026)
   const comments = task ? commentsOf(task.id) : []
   const reasonNeeded = !!task && needsReason(current, comments)
-  const lastComment = comments[comments.length - 1]
   // «جزء من»: main items only, one level
   const hasParts = !!task && tasks.some((t) => t.parentId === task.id)
   const mains = tasks.filter((t) => !t.parentId && t.id !== task?.id).sort((a, b) => numbers.get(a.id)! - numbers.get(b.id)!)
@@ -417,23 +416,6 @@ export function TaskSheet() {
           <p role="alert" className="rounded-lg border border-danger-100 bg-danger-50 px-4 py-3 text-sm text-danger-700">
             حُذف هذا البند، فلا يمكن حفظ التغييرات عليه. يستطيع المشرف استرجاعه من سجل التعديلات.
           </p>
-        )}
-        {/* the latest comment at the top; the thread is under the form */}
-        {lastComment && (
-          <button
-            type="button"
-            onClick={() => document.getElementById('t-comments')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            className="flex w-full items-start gap-2.5 rounded-lg border border-line-subtle bg-surface px-3 py-2.5 text-start transition-colors duration-fast hover:border-blue-200"
-          >
-            <MessageSquare size={16} aria-hidden className="mt-0.5 shrink-0 text-brand" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs text-fg-tertiary">
-                آخر تعليق: {lastComment.by}، {fmtTime(lastComment.at)}
-              </span>
-              <span className="line-clamp-2 text-sm text-fg-primary">{lastComment.body}</span>
-            </span>
-            <span className="shrink-0 text-xs font-medium text-brand">كل التعليقات ({toArabicDigits(comments.length)})</span>
-          </button>
         )}
         <fieldset disabled={!canEdit || gone} className="flex min-w-0 flex-col gap-5">
         {task?.draft && (
@@ -541,6 +523,7 @@ export function TaskSheet() {
             <p className="field-hint">ما ينتظره نائب الرئيس من الفريق بالضبط. يحدده نائب الرئيس.</p>
           </div>
           <CheckChips id="t-attendees" label="الحضور" options={peopleChoices} value={f.attendees} onChange={(v) => set('attendees', v)} hint="من يحضر الإطلاق أو الفعالية. يحددها نائب الرئيس أو مكتبه." />
+          <Comments taskId={task?.id ?? null} thread="vp" />
         </Group>
 
         <Group tone="team" title="يحدّثها الفريق" note="الجهد يحدد حجم الفقاعة، والحالة تحدد اللون في المصفوفة والخط الزمني.">
@@ -629,6 +612,7 @@ export function TaskSheet() {
               يكتمل التنسيق. يُسجَّل من علّم كل خانة ومتى.
             </p>
           </div>
+          <Comments taskId={task?.id ?? null} thread="team" reasonNeeded={reasonNeeded && canEdit} inputRef={commentBox} />
           <div>
             <label htmlFor="t-owner" className="field-label">
               المسؤول
@@ -701,8 +685,6 @@ export function TaskSheet() {
           </p>
         )}
         </fieldset>
-
-        {!gone && <Comments taskId={task?.id ?? null} reasonNeeded={reasonNeeded && canEdit} inputRef={commentBox} />}
 
         {task && history && history.length > 0 && <ItemLog entries={history} />}
 

@@ -2,7 +2,7 @@ import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { readConfirmations, type AuditEntry, type Availability, type Comment, type EventItem, type NewFields, type OutputLink, type Role, type Settings, type Stakeholder, type Task, type UserInfo } from '../src/lib/types.ts'
+import { readConfirmations, threadOfRole, type AuditEntry, type Availability, type Comment, type EventItem, type NewFields, type OutputLink, type Role, type Settings, type Stakeholder, type Task, type UserInfo } from '../src/lib/types.ts'
 import { AWARD_TITLES, AWARDS_OCT31, realItems, SAMPLE_TITLES, seed } from './seed.ts'
 
 const FILE = process.env.DATABASE_PATH ?? (process.env.NODE_ENV === 'production' ? '/data/vp.db' : './data/vp.db')
@@ -24,7 +24,8 @@ db.exec(`
     confirmations TEXT NOT NULL DEFAULT '[]', office_notes TEXT NOT NULL DEFAULT ''
   );
   CREATE TABLE IF NOT EXISTS comments (
-    id TEXT PRIMARY KEY, task_id TEXT NOT NULL, body TEXT NOT NULL, by TEXT NOT NULL, by_id TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL, body TEXT NOT NULL, by TEXT NOT NULL, by_id TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
+    thread TEXT NOT NULL DEFAULT ''
   );
   CREATE INDEX IF NOT EXISTS comments_task ON comments(task_id, at);
   CREATE TABLE IF NOT EXISTS availability (
@@ -75,6 +76,10 @@ for (const [c, def] of [
   ['office_notes', "TEXT NOT NULL DEFAULT ''"],
 ])
   if (!cols.includes(c)) db.exec(`ALTER TABLE tasks ADD COLUMN ${c} ${def}`)
+
+// 6 Dec 2026, later: comments sit in the VP's part or the team's part ('' = by the writer's level)
+if (!(db.prepare('PRAGMA table_info(comments)').all() as { name: string }[]).some((c) => c.name === 'thread'))
+  db.exec("ALTER TABLE comments ADD COLUMN thread TEXT NOT NULL DEFAULT ''")
 
 type Row = Record<string, unknown>
 /** A JSON list column (outputs, links); anything unreadable counts as empty. */
@@ -266,6 +271,7 @@ export function insertEvent(e: Omit<EventItem, 'id' | 'createdAt' | 'updatedAt' 
 const toComment = (r: Row): Comment => ({
   id: r.id as string,
   taskId: r.task_id as string,
+  thread: r.thread === 'vp' || r.thread === 'team' ? r.thread : threadOfRole((r.role ?? '') as Comment['role']),
   body: r.body as string,
   by: r.by as string,
   byId: r.by_id as string,
@@ -279,7 +285,7 @@ export const getComment = (id: string): Comment | undefined => {
 }
 export function insertComment(c: Omit<Comment, 'id' | 'at'> & { id?: string; at?: number }): Comment {
   const id = c.id ?? randomUUID()
-  db.prepare('INSERT INTO comments (id, task_id, body, by, by_id, role, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, c.taskId, c.body, c.by, c.byId, c.role, c.at ?? Date.now())
+  db.prepare('INSERT INTO comments (id, task_id, thread, body, by, by_id, role, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, c.taskId, c.thread, c.body, c.by, c.byId, c.role, c.at ?? Date.now())
   return getComment(id)!
 }
 export const deleteComment = (id: string) => db.prepare('DELETE FROM comments WHERE id = ?').run(id)
@@ -291,17 +297,17 @@ export const deleteAllComments = () => db.prepare('DELETE FROM comments').run()
  */
 export function notesToComments(t: Task) {
   const BOXES = [
-    ['notes', 'vp'],
-    ['teamNotes', 'team'],
-    ['officeNotes', 'office'],
+    ['notes', 'vp', 'vp'],
+    ['teamNotes', 'team', 'team'],
+    ['officeNotes', 'office', 'vp'],
   ] as const
   const last = db.prepare("SELECT by, at FROM audit WHERE entity = 'task' AND entity_id = ? AND field = ? ORDER BY id DESC LIMIT 1")
   const out: Omit<Comment, 'id'>[] = []
-  for (const [field, role] of BOXES) {
+  for (const [field, role, thread] of BOXES) {
     const body = String(t[field] ?? '').trim()
     if (!body) continue
     const who = last.get(t.id, field) as { by: string; at: number } | undefined
-    out.push({ taskId: t.id, body, by: who?.by ?? t.updatedBy, byId: '', role, at: who?.at ?? t.updatedAt })
+    out.push({ taskId: t.id, thread, body, by: who?.by ?? t.updatedBy, byId: '', role, at: who?.at ?? t.updatedAt })
   }
   for (const c of out.sort((a, b) => a.at - b.at)) insertComment(c)
 }

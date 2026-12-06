@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { fmtDate, fmtTime, toArabicDigits } from '@/lib/format'
 import { parseDate } from '@/lib/schedule'
-import { AVAILABILITY_KINDS, CONFIRM_KINDS, confirmChange, EXPECTATIONS, readConfirmations, FIELD_NAMES, ITEM_KINDS, ROLES, TASK_STATUSES, type AuditEntry, type Availability, type Expectation, type ItemKind, type Person, type Role, type Stakeholder, type TaskStatus } from '@/lib/types'
+import { AVAILABILITY_KINDS, CONFIRM_KINDS, THREADS, threadOfRole, type Thread, confirmChange, EXPECTATIONS, readConfirmations, FIELD_NAMES, ITEM_KINDS, ROLES, TASK_STATUSES, type AuditEntry, type Availability, type Expectation, type ItemKind, type Person, type Role, type Stakeholder, type TaskStatus } from '@/lib/types'
 
 type Names = { labelName: (id: string) => string; titleOf: (id: string) => string }
 
@@ -60,13 +60,14 @@ function sentence(a: AuditEntry, names: Names) {
     ].filter(Boolean)
     return `${parts.length ? parts.join(' و') : 'عدّل'} ${acct}`
   }
-  // «التعليقات» (6 Dec 2026)
+  // comments (6 Dec 2026), in the VP's part or the team's
   if (a.entity === 'comment') {
-    const c = (a.action === 'delete' ? a.old : a.new) as { body?: string } | null
+    const c = (a.action === 'delete' ? a.old : a.new) as { body?: string; thread?: Thread; role?: Role | '' } | null
     const body = c?.body ? `: «${cut(c.body)}»` : ''
-    if (a.action === 'create') return `علّق على البند «${a.entityTitle}»${body}`
-    if (a.action === 'delete') return `حذف تعليقًا من البند «${a.entityTitle}»${body}`
-    return `استرجع تعليقًا في البند «${a.entityTitle}»${body}`
+    const part = THREADS[c?.thread ?? threadOfRole(c?.role ?? '')].name
+    if (a.action === 'create') return `كتب في «${part}» للبند «${a.entityTitle}»${body}`
+    if (a.action === 'delete') return `حذف من «${part}» للبند «${a.entityTitle}»${body}`
+    return `استرجع في «${part}» للبند «${a.entityTitle}»${body}`
   }
   if (a.entity === 'availability') return `${a.action === 'create' ? 'أضاف' : a.action === 'delete' ? 'حذف' : 'استرجع'} ${leave(a)}`
   if (a.field === 'confirmations' && a.entity === 'task') {

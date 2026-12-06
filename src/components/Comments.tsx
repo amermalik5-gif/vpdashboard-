@@ -1,5 +1,5 @@
 import { useState, type Ref } from 'react'
-import { MessageSquare, Stamp, Trash2 } from 'lucide-react'
+import { Stamp, Trash2 } from 'lucide-react'
 import { DateInput } from '@/components/DateInput'
 import { Button } from '@/components/ui/Button'
 import { api } from '@/lib/api'
@@ -7,12 +7,28 @@ import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { fmtDate, fmtTime, toArabicDigits } from '@/lib/format'
 import { isoDate, parseDate, today } from '@/lib/schedule'
-import { ROLE_NAMES, type Comment, type Role } from '@/lib/types'
+import { ROLE_NAMES, THREADS, writesIn, type Comment, type Role, type Thread } from '@/lib/types'
 
 /** What an approval note can be about (24 Nov 2026: «تم اعتماد الفيديو من النائب بتاريخ …»). */
 const APPROVED = ['الفيديو', 'العرض', 'الخطة', 'السيناريو', 'الأجندة', 'الخبر', 'التصميم']
 
-/** The writer's level beside their name; the VP's and his office's comments stand out. */
+/** The words of each part's list. */
+const WORDS: Record<Thread, { add: string; placeholder: string; empty: string; box: string }> = {
+  vp: {
+    add: 'إضافة توجيه',
+    placeholder: 'اكتب توجيهًا للفريق.',
+    empty: 'لا توجيهات بعد.',
+    box: 'توجيه جديد',
+  },
+  team: {
+    add: 'إضافة ملاحظة',
+    placeholder: 'آخر المستجدات: سبب أي تأخير، وما ينتظر الموافقة، وأي دعم مطلوب.',
+    empty: 'لا ملاحظات بعد.',
+    box: 'ملاحظة جديدة',
+  },
+}
+
+/** The writer's level beside their name: in the VP's list, his office's comments stand out. */
 function RoleTag({ role }: { role: Comment['role'] }) {
   if (!role) return null
   return (
@@ -46,21 +62,36 @@ function DeleteComment({ c }: { c: Comment }) {
 }
 
 /**
- * «التعليقات» (6 Dec 2026): one thread per item for everyone, oldest first, so the newest sits just
- * above the box. Each comment is posted on its own, with who wrote it and when; nothing is overwritten.
+ * One part's list of comments (6 Dec 2026): «توجيهات نائب الرئيس» in the VP's part, «ملاحظات الفريق»
+ * in the team's. Oldest first, so the newest sits just above the box; each comment is posted on its
+ * own with who wrote it and when, and nothing is overwritten.
  */
-export function Comments({ taskId, reasonNeeded, inputRef }: { taskId: string | null; reasonNeeded: boolean; inputRef?: Ref<HTMLTextAreaElement> }) {
+export function Comments({
+  taskId,
+  thread,
+  reasonNeeded = false,
+  inputRef,
+}: {
+  taskId: string | null
+  thread: Thread
+  /** red or amber with no reason yet (the team's list) */
+  reasonNeeded?: boolean
+  inputRef?: Ref<HTMLTextAreaElement>
+}) {
   const { user, commentsOf, run, isAdmin } = useBoardCtx()
-  const list = taskId ? commentsOf(taskId) : []
+  const list = taskId ? commentsOf(taskId).filter((c) => c.thread === thread) : []
+  const w = WORDS[thread]
+  const id = thread === 'team' ? 't-comment' : 't-vp-comment'
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  // «ملاحظة اعتماد»: what was approved, and the day (today unless changed)
+  // «ملاحظة اعتماد» (the team's list): what was approved, and the day (today unless changed)
   const [approval, setApproval] = useState<{ what: string; day: string } | null>(null)
+  const canWrite = !!user && !!taskId && writesIn(user.role, thread)
 
   const post = async () => {
     if (!taskId || !text.trim()) return
     setBusy(true)
-    const ok = await run(() => api.addComment(taskId, text.trim()), 'أُضيف التعليق')
+    const ok = await run(() => api.addComment(taskId, text.trim(), thread), thread === 'vp' ? 'أُضيف التوجيه' : 'أُضيفت الملاحظة')
     setBusy(false)
     if (ok) setText('')
   }
@@ -72,17 +103,16 @@ export function Comments({ taskId, reasonNeeded, inputRef }: { taskId: string | 
   }
 
   return (
-    <section id="t-comments" aria-labelledby="t-comments-title" className="rounded-xl border border-line-subtle bg-surface p-4 md:p-5">
-      <h3 id="t-comments-title" className="flex items-center gap-2 text-md font-medium">
-        <MessageSquare size={18} aria-hidden className="text-brand" />
-        التعليقات {list.length > 0 && <span className="text-sm font-normal text-fg-tertiary">({toArabicDigits(list.length)})</span>}
-      </h3>
-      {reasonNeeded && <p className="mt-2 rounded-md bg-danger-50 px-3 py-2 text-xs font-medium text-danger-700">هذا البند بالأحمر أو البرتقالي: اكتب السبب في تعليق من الفريق.</p>}
+    <div id={`t-${thread}-comments`} className="sm:col-span-2">
+      <p id={`${id}-title`} className="field-label">
+        {THREADS[thread].name} {list.length > 0 && <span className="font-normal text-fg-tertiary">({toArabicDigits(list.length)})</span>}
+      </p>
+      {reasonNeeded && <p className="mb-2 rounded-md bg-danger-50 px-3 py-2 text-xs font-medium text-danger-700">هذا البند بالأحمر أو البرتقالي: اكتب السبب في ملاحظات الفريق.</p>}
 
       {list.length > 0 ? (
-        <ol aria-label="تعليقات البند" className="mt-3 flex flex-col gap-3">
+        <ol aria-labelledby={`${id}-title`} className="flex flex-col gap-3 rounded-lg border border-line-subtle bg-surface p-3">
           {list.map((c) => (
-            <li key={c.id} className={cn('border-s-2 ps-3', c.role === 'vp' ? 'border-brand' : c.role === 'office' ? 'border-teal-500' : 'border-line-subtle')}>
+            <li key={c.id} className={cn('border-s-2 ps-3', c.role === 'office' ? 'border-teal-500' : thread === 'vp' ? 'border-brand' : 'border-line-subtle')}>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-tertiary">
                 <span className="font-medium text-fg-secondary">{c.by}</span>
                 <RoleTag role={c.role} />
@@ -98,11 +128,11 @@ export function Comments({ taskId, reasonNeeded, inputRef }: { taskId: string | 
           ))}
         </ol>
       ) : (
-        <p className="mt-2 text-sm text-fg-muted">{taskId ? 'لا تعليقات بعد.' : 'أضف البند أولًا، ثم اكتب التعليقات.'}</p>
+        <p className="text-sm text-fg-muted">{taskId ? w.empty : 'أضف البند أولًا، ثم اكتب التعليقات.'}</p>
       )}
 
-      {user && taskId ? (
-        <div className="mt-4 flex flex-col gap-2 border-t border-line-subtle pt-4">
+      {canWrite && (
+        <div className="mt-2 flex flex-col gap-2">
           {approval && (
             <div role="group" aria-label="ملاحظة اعتماد" className="flex flex-wrap items-end gap-2 rounded-lg border border-blue-100 bg-brand-soft p-2.5">
               <div>
@@ -110,9 +140,9 @@ export function Comments({ taskId, reasonNeeded, inputRef }: { taskId: string | 
                   ما الذي اعتُمد
                 </label>
                 <select id="t-approved-what" className="field h-10" value={approval.what} onChange={(e) => setApproval({ ...approval, what: e.target.value })}>
-                  {APPROVED.map((w) => (
-                    <option key={w} value={w}>
-                      {w}
+                  {APPROVED.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
                     </option>
                   ))}
                 </select>
@@ -131,16 +161,14 @@ export function Comments({ taskId, reasonNeeded, inputRef }: { taskId: string | 
               </Button>
             </div>
           )}
-          <label htmlFor="t-comment" className="sr-only">
-            تعليق جديد
-          </label>
           <textarea
-            id="t-comment"
+            id={id}
             ref={inputRef}
-            rows={3}
+            aria-label={w.box}
+            rows={2}
             maxLength={2000}
             className={cn('field', reasonNeeded && !text.trim() && 'border-danger-500')}
-            placeholder={reasonNeeded ? 'اكتب سبب التأخير، وما ينتظر الموافقة، وأي دعم مطلوب.' : 'اكتب تعليقًا: آخر المستجدات، أو ما ينتظر الموافقة، أو أي دعم مطلوب.'}
+            placeholder={reasonNeeded ? 'اكتب سبب التأخير، وما ينتظر الموافقة، وأي دعم مطلوب.' : w.placeholder}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -152,20 +180,18 @@ export function Comments({ taskId, reasonNeeded, inputRef }: { taskId: string | 
             }}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={busy || !text.trim()} onClick={() => void post()}>
-              إضافة تعليق
+            <Button size="sm" variant="outline" disabled={busy || !text.trim()} onClick={() => void post()}>
+              {w.add}
             </Button>
-            {!approval && (
+            {thread === 'team' && !approval && (
               <Button size="sm" variant="ghost" icon={<Stamp size={16} aria-hidden />} onClick={() => setApproval({ what: APPROVED[0], day: isoDate(today()) })}>
                 ملاحظة اعتماد
               </Button>
             )}
-            <span className="text-xs text-fg-tertiary">يُضاف التعليق فورًا ويراه الجميع، ولا يحتاج إلى «حفظ».</span>
+            <span className="text-xs text-fg-tertiary">تُضاف فورًا، ولا تحتاج إلى «حفظ».</span>
           </div>
         </div>
-      ) : (
-        !user && <p className="mt-3 text-xs text-fg-tertiary">سجّل الدخول لإضافة تعليق.</p>
       )}
-    </section>
+    </div>
   )
 }
