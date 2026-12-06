@@ -2,7 +2,7 @@ import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { readConfirmations, type AuditEntry, type Availability, type EventItem, type NewFields, type OutputLink, type Role, type Settings, type Stakeholder, type Task, type UserInfo } from '../src/lib/types.ts'
+import { readConfirmations, type AuditEntry, type Availability, type Comment, type EventItem, type NewFields, type OutputLink, type Role, type Settings, type Stakeholder, type Task, type UserInfo } from '../src/lib/types.ts'
 import { AWARD_TITLES, AWARDS_OCT31, realItems, SAMPLE_TITLES, seed } from './seed.ts'
 
 const FILE = process.env.DATABASE_PATH ?? (process.env.NODE_ENV === 'production' ? '/data/vp.db' : './data/vp.db')
@@ -23,6 +23,10 @@ db.exec(`
     cc_coordinated INTEGER NOT NULL DEFAULT 0, stakeholders TEXT NOT NULL DEFAULT '[]', attendees TEXT NOT NULL DEFAULT '[]',
     confirmations TEXT NOT NULL DEFAULT '[]', office_notes TEXT NOT NULL DEFAULT ''
   );
+  CREATE TABLE IF NOT EXISTS comments (
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL, body TEXT NOT NULL, by TEXT NOT NULL, by_id TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS comments_task ON comments(task_id, at);
   CREATE TABLE IF NOT EXISTS availability (
     id TEXT PRIMARY KEY, person TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'leave', "from" TEXT NOT NULL, "to" TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT ''
@@ -256,6 +260,50 @@ export function insertEvent(e: Omit<EventItem, 'id' | 'createdAt' | 'updatedAt' 
     `INSERT INTO events (id,name,date,type,notes,draft,created_at,updated_at,updated_by) VALUES (@id,@name,@date,@type,@notes,@draft,@created_at,@updated_at,@updated_by)`,
   ).run({ ...e, id, draft: Number(e.draft), created_at: e.createdAt ?? now, updated_at: now, updated_by: by })
   return getEvent(id)!
+}
+
+/* ---------- comments (6 Dec 2026) ---------- */
+const toComment = (r: Row): Comment => ({
+  id: r.id as string,
+  taskId: r.task_id as string,
+  body: r.body as string,
+  by: r.by as string,
+  byId: r.by_id as string,
+  role: (r.role ?? '') as Comment['role'],
+  at: r.at as number,
+})
+export const listComments = (): Comment[] => (db.prepare('SELECT * FROM comments ORDER BY at, id').all() as Row[]).map(toComment)
+export const getComment = (id: string): Comment | undefined => {
+  const r = db.prepare('SELECT * FROM comments WHERE id = ?').get(id) as Row | undefined
+  return r && toComment(r)
+}
+export function insertComment(c: Omit<Comment, 'id' | 'at'> & { id?: string; at?: number }): Comment {
+  const id = c.id ?? randomUUID()
+  db.prepare('INSERT INTO comments (id, task_id, body, by, by_id, role, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, c.taskId, c.body, c.by, c.byId, c.role, c.at ?? Date.now())
+  return getComment(id)!
+}
+export const deleteComment = (id: string) => db.prepare('DELETE FROM comments WHERE id = ?').run(id)
+export const deleteAllComments = () => db.prepare('DELETE FROM comments').run()
+
+/**
+ * The note boxes of an item become its first comments: the VP's directions, the team's notes and
+ * the VP office's note, each written by whoever last saved it and when (from the change log).
+ */
+export function notesToComments(t: Task) {
+  const BOXES = [
+    ['notes', 'vp'],
+    ['teamNotes', 'team'],
+    ['officeNotes', 'office'],
+  ] as const
+  const last = db.prepare("SELECT by, at FROM audit WHERE entity = 'task' AND entity_id = ? AND field = ? ORDER BY id DESC LIMIT 1")
+  const out: Omit<Comment, 'id'>[] = []
+  for (const [field, role] of BOXES) {
+    const body = String(t[field] ?? '').trim()
+    if (!body) continue
+    const who = last.get(t.id, field) as { by: string; at: number } | undefined
+    out.push({ taskId: t.id, body, by: who?.by ?? t.updatedBy, byId: '', role, at: who?.at ?? t.updatedAt })
+  }
+  for (const c of out.sort((a, b) => a.at - b.at)) insertComment(c)
 }
 
 /* ---------- leave and availability (24 Nov 2026) ---------- */
@@ -548,6 +596,11 @@ migrate('people-by-title', () => {
     audit({ entity: 'task', entityId: t.id, entityTitle: t.title, action: 'update', field: 'attendees', old: t.attendees, new: next, by: 'النظام' })
   }
   for (const a of listAvailability()) if (a.person in RENAME) db.prepare('UPDATE availability SET person = ? WHERE id = ?').run(to(a.person), a.id)
+})
+
+// 6 Dec 2026: comments replace the note boxes; what each box holds now becomes the item's first comments
+migrate('comments-from-notes', () => {
+  for (const t of listTasks()) notesToComments(t)
 })
 
 // items get a place in the list that can be changed by dragging; start from the order they were added

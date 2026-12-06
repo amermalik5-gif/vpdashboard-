@@ -174,60 +174,60 @@ function SelectCell({
 
 const numOptions = (values: number[], suffix = ''): [string, string][] => [['', '—'], ...values.map((n): [string, string] => [String(n), `${toArabicDigits(n)}${suffix}`])]
 
-/** Free text: saved when the field loses focus or on Enter, never on every keystroke. */
-function TextCell({
-  value,
-  label,
-  placeholder,
-  onSave,
-  team = false,
-  alert,
-}: {
-  value: string
-  label: string
-  placeholder?: string
-  onSave: (v: string) => void
-  /** one of the team's columns (any signed-in account); otherwise the VP's */
-  team?: boolean
-  /** shown in red while the cell is empty (e.g. «أضف السبب») */
-  alert?: string
-}) {
-  const ctx = useContext(Locked)
-  const locked = team ? ctx.team : ctx.vp
-  const [draft, setDraft] = useState(value)
-  const focused = useRef(false)
-  useEffect(() => {
-    if (!focused.current) setDraft(value)
-  }, [value])
-  if (locked)
-    return (
-      <span aria-label={label} title={value} className={cn(textCls, 'truncate text-fg-secondary', !value && alert && 'font-medium text-danger-700')}>
-        {value || alert || '—'}
-      </span>
-    )
-  const commit = () => {
-    focused.current = false
-    if (draft.trim() !== value) onSave(draft.trim())
+/**
+ * «التعليقات» in the table (6 Dec 2026): the latest comment (a click opens the whole thread) and, for
+ * signed-in accounts, a line that adds a new one on Enter. Red or amber with no reason: «أضف السبب».
+ */
+function CommentCell({ t, name }: { t: Task; name: string }) {
+  const { commentsOf, run, openTask } = useBoardCtx()
+  const locked = useContext(Locked).team
+  const list = commentsOf(t.id)
+  const last = list[list.length - 1]
+  const alert = needsReason(t, list)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const post = async () => {
+    if (!draft.trim() || busy) return
+    setBusy(true)
+    const ok = await run(() => api.addComment(t.id, draft.trim()), 'أُضيف التعليق')
+    setBusy(false)
+    if (ok) setDraft('')
   }
   return (
-    <input
-      aria-label={label}
-      title={value || undefined}
-      className={cn(cellCls, !draft && alert && 'border-danger-200 bg-danger-50/60 placeholder:font-medium placeholder:text-danger-700')}
-      value={draft}
-      placeholder={!draft && alert ? alert : placeholder}
-      maxLength={2000}
-      onFocus={() => (focused.current = true)}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-        if (e.key === 'Escape') {
-          setDraft(value)
-          focused.current = false
-        }
-      }}
-    />
+    <div className="flex min-w-0 flex-col gap-0.5">
+      {last ? (
+        <button
+          type="button"
+          onClick={() => openTask(t.id)}
+          aria-label={`آخر تعليق — ${name}`}
+          title={`${last.by}: ${last.body}`}
+          className="min-w-0 rounded px-2 pt-1 text-start hover:text-brand"
+        >
+          <span className="block truncate text-sm text-fg-secondary">{last.body}</span>
+          <span className="block truncate text-2xs text-fg-tertiary">
+            {last.by}
+            {list.length > 1 && `، ${toArabicDigits(list.length)} تعليقات`}
+          </span>
+        </button>
+      ) : (
+        locked && <span className={cn(textCls, alert ? 'font-medium text-danger-700' : 'text-fg-muted')}>{alert ? 'أضف السبب' : '—'}</span>
+      )}
+      {!locked && (
+        <input
+          aria-label={`تعليق جديد — ${name}`}
+          className={cn(cellCls, alert && !draft && 'border-danger-200 bg-danger-50/60 placeholder:font-medium placeholder:text-danger-700')}
+          value={draft}
+          disabled={busy}
+          placeholder={alert ? 'أضف السبب' : 'أضف تعليقًا'}
+          maxLength={2000}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void post()
+            if (e.key === 'Escape') setDraft('')
+          }}
+        />
+      )}
+    </div>
   )
 }
 
@@ -283,7 +283,7 @@ function TableScroller({ children }: { children: React.ReactNode }) {
 }
 
 export function Register() {
-  const { state, labels, labelName, openTask, run, toast, patchLocal, readyOnly, setReadyOnly, canEdit, canEditAll, user } = useBoardCtx()
+  const { state, labels, labelName, openTask, run, toast, patchLocal, readyOnly, setReadyOnly, canEdit, canEditAll, user, commentsOf } = useBoardCtx()
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<Sort>('order')
   const [sponsor, setSponsor] = useState('')
@@ -307,9 +307,9 @@ export function Register() {
       .filter(
         (t) =>
           !needle ||
-          `${t.title} ${t.notes} ${t.teamNotes} ${t.owner} ${t.sponsor} ${labelName(t.label)} ${t.kind ? ITEM_KINDS[t.kind] : ''} ${STATUS[statusOf(t)].name} ${t.outputs.join(' ')}`.includes(needle),
+          `${t.title} ${commentsOf(t.id).map((c) => c.body).join(' ')} ${t.owner} ${t.sponsor} ${labelName(t.label)} ${t.kind ? ITEM_KINDS[t.kind] : ''} ${STATUS[statusOf(t)].name} ${t.outputs.join(' ')}`.includes(needle),
       )
-  }, [all, q, sponsor, output, labelName, readyOnly, warnOnly])
+  }, [all, q, sponsor, output, labelName, readyOnly, warnOnly, commentsOf])
   const tasks = useMemo(() => base.filter((t) => !statuses.length || statuses.includes(statusOf(t))).sort(SORT_FN[sort]), [base, statuses, sort])
   const statusCount = (k: Status) => base.filter((t) => statusOf(t) === k).length
   const hidden = statuses.length ? STATUS_ORDER.filter((k) => !statuses.includes(k) && statusCount(k) > 0) : []
@@ -455,7 +455,7 @@ export function Register() {
               <th className="w-[80px] py-3 text-center font-medium">الإنجاز</th>
               <th className="w-[124px] py-3 text-start font-medium">الحالة</th>
               <th className="w-[56px] py-3 text-center font-medium">جاهز للإطلاق</th>
-              <th className="min-w-[170px] py-3 pe-4 text-start font-medium">ملاحظات الفريق</th>
+              <th className="min-w-[190px] py-3 pe-4 text-start font-medium">التعليقات</th>
             </tr>
           </thead>
           <tbody>
@@ -572,14 +572,7 @@ export function Register() {
                     />
                   </td>
                   <td className="py-2 pe-4">
-                    <TextCell
-                      team
-                      label={`ملاحظات الفريق — ${name}`}
-                      value={t.teamNotes}
-                      placeholder="أضف آخر المستجدات"
-                      alert={needsReason(t) ? 'أضف السبب' : undefined}
-                      onSave={(v) => save(t, { teamNotes: v })}
-                    />
+                    <CommentCell t={t} name={name} />
                   </td>
                 </tr>
               )
@@ -654,11 +647,17 @@ export function Register() {
                     <Progress t={t} />
                   </div>
                   <ItemMeta t={t} main={!part && t.parentId ? byId.get(t.parentId) : undefined} links={false} />
-                  {t.teamNotes ? (
-                    <p className="mt-2 text-xs text-fg-secondary">{t.teamNotes}</p>
-                  ) : (
-                    needsReason(t) && <p className="mt-2 text-xs font-medium text-danger-700">أضف السبب في ملاحظات الفريق</p>
-                  )}
+                  {(() => {
+                    const list = commentsOf(t.id)
+                    const last = list[list.length - 1]
+                    if (last)
+                      return (
+                        <p className="mt-2 line-clamp-2 text-xs text-fg-secondary">
+                          <span className="font-medium">{last.by}:</span> {last.body}
+                        </p>
+                      )
+                    return needsReason(t, list) && <p className="mt-2 text-xs font-medium text-danger-700">أضف السبب في التعليقات</p>
+                  })()}
                 </div>
               </div>
             </button>
@@ -692,11 +691,11 @@ export function Register() {
         {canEditAll
           ? 'عدّل أي قيمة مباشرة في الجدول وتُحفظ فورًا. '
           : canEdit
-            ? 'حساب الفريق يحدّث أعمدة الجهد والإنجاز والحالة وجاهز للإطلاق وملاحظات الفريق مباشرة في الجدول. '
+            ? 'حساب الفريق يحدّث أعمدة الجهد والإنجاز والحالة وجاهز للإطلاق ويضيف التعليقات مباشرة في الجدول. '
             : user?.role === 'office'
               ? `${ROLE_LIMITS.office} `
               : 'للعرض فقط. سجّل الدخول للتعديل. '}
-        الأعمدة المظللة يحددها نائب الرئيس، والجهد ونسبة الإنجاز والحالة وملاحظات الفريق يحدّثها الفريق، والحالة تحدد اللون. البند الأحمر أو البرتقالي يحتاج سببًا في ملاحظات الفريق. اضغط على الاسم لفتح كل التفاصيل.
+        الأعمدة المظللة يحددها نائب الرئيس، والجهد ونسبة الإنجاز والحالة يحدّثها الفريق، والحالة تحدد اللون. التعليقات للجميع، وكل تعليق يبقى باسم كاتبه ووقته. البند الأحمر أو البرتقالي يحتاج تعليقًا من الفريق بالسبب. اضغط على الاسم لفتح كل التفاصيل.
       </p>
     </Card>
   )

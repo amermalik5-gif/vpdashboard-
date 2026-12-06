@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useBoard, type Conn } from './api'
-import { confirms, editsAll, type AuditEntry, type BoardState, type Option, type Task } from './types'
+import { confirms, editsAll, type AuditEntry, type BoardState, type Comment, type Option, type Task } from './types'
 
 interface Toast {
   id: number
@@ -22,6 +22,8 @@ interface BoardApi {
   /** the VP or the admin: every field, adding, deleting, dragging and confirming drafts */
   canEditAll: boolean
   isAdmin: boolean
+  /** an item's comments, oldest first */
+  commentsOf: (taskId: string) => Comment[]
   refresh: () => void
   labelName: (id: string) => string
   labels: Option[]
@@ -81,6 +83,12 @@ export function BoardProvider({ children }: { children: ReactNode }) {
     [setState],
   )
 
+  const byTask = useMemo(() => {
+    const m = new Map<string, Comment[]>()
+    for (const c of state?.comments ?? []) m.set(c.taskId, [...(m.get(c.taskId) ?? []), c])
+    return m
+  }, [state?.comments])
+
   const value = useMemo<BoardApi>(() => {
     const labels = state?.settings.labels ?? []
     return {
@@ -92,6 +100,7 @@ export function BoardProvider({ children }: { children: ReactNode }) {
       canConfirm: confirms(state?.user?.role),
       canEditAll: editsAll(state?.user?.role),
       isAdmin: state?.user?.role === 'admin',
+      commentsOf: (id) => byTask.get(id) ?? [],
       refresh,
       labels,
       labelName: (id) => labels.find((l) => l.id === id)?.name ?? 'بدون مستوى',
@@ -105,7 +114,7 @@ export function BoardProvider({ children }: { children: ReactNode }) {
       readyOnly,
       setReadyOnly,
     }
-  }, [state, audit, conn, refresh, editing, toast, toasts, run, patchLocal, readyOnly])
+  }, [state, audit, conn, refresh, editing, toast, toasts, run, patchLocal, readyOnly, byTask])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

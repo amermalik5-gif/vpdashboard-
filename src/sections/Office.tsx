@@ -61,23 +61,24 @@ const T = {
     record: { vp: 'التأكيد مع النائب', owner: 'التأكيد مع صاحب المصلحة' },
     undoHint: 'تم. اضغط مرة أخرى لإلغاء هذا التأكيد',
     changeDate: 'تغيير التاريخ',
-    addNote: 'إضافة ملاحظة',
+    addNote: 'إضافة تعليق',
     people: 'الحضور والجهات',
     newDate: 'التاريخ الجديد',
-    reason: 'السبب (يُسجَّل في سجل البند)',
+    reason: 'السبب (يُضاف إلى تعليقات البند)',
     reasonPh: 'مثال: حسب جدول الرئيس',
-    note: 'ملاحظة (تُسجَّل في سجل البند)',
+    note: 'تعليق (يراه الجميع في تعليقات البند)',
+    movedTo: (d: string) => `تغيّر الموعد إلى ${d}`,
     notePh: 'مثال: بانتظار رد مكتب الرئيس',
     save: 'حفظ',
     cancel: 'إلغاء',
-    officeNote: 'ملاحظة المكتب',
+    lastComment: 'آخر تعليق',
     partOf: (x: string) => `جزء من «${x}»`,
 
     done: {
       confirm: { vp: 'تم التأكيد مع النائب', owner: 'تم التأكيد مع صاحب المصلحة' },
       undo: { vp: 'أُلغي التأكيد مع النائب', owner: 'أُلغي التأكيد مع صاحب المصلحة' },
       date: 'تغيّر التاريخ: يؤكده المكتب من جديد',
-      note: 'حُفظت الملاحظة',
+      note: 'أُضيف التعليق',
       people: 'حُفظ الحضور والجهات',
       leave: 'أُضيف القيد',
       leaveGone: 'حُذف القيد',
@@ -128,23 +129,24 @@ const T = {
     record: { vp: 'Confirmed with the VP', owner: 'Confirmed with the business owner' },
     undoHint: 'Done. Press again to remove this confirmation',
     changeDate: 'Change date',
-    addNote: 'Add note',
+    addNote: 'Add comment',
     people: 'Attendees & stakeholders',
     newDate: 'New date',
-    reason: "Reason (saved in the item's log)",
+    reason: "Reason (added to the item's comments)",
     reasonPh: "e.g. per the President's schedule",
-    note: "Note (saved in the item's log)",
+    note: "Comment (everyone sees it in the item's comments)",
+    movedTo: (d: string) => `Date moved to ${d}`,
     notePh: "e.g. waiting for the President's office",
     save: 'Save',
     cancel: 'Cancel',
-    officeNote: "Office's note",
+    lastComment: 'Latest comment',
     partOf: (x: string) => `Part of «${x}»`,
 
     done: {
       confirm: { vp: 'Confirmed with the VP', owner: 'Confirmed with the business owner' },
       undo: { vp: 'Confirmation with the VP removed', owner: 'Confirmation with the business owner removed' },
       date: 'Date changed: confirm it again',
-      note: 'Note saved',
+      note: 'Comment added',
       people: 'Attendees and stakeholders saved',
       leave: 'Entry added',
       leaveGone: 'Entry deleted',
@@ -290,13 +292,15 @@ function StakeholderToggles({ t, l, w }: { t: Task; l: Lang; w: Words }) {
 }
 
 function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: Lang; w: Words; panel: Panel; setPanel: (p: Panel) => void }) {
-  const { state, run, canConfirm, toast } = useBoardCtx()
+  const { state, run, canConfirm, toast, commentsOf } = useBoardCtx()
   const settings = state?.settings
   const people = settings?.people ?? []
   const stakeholderList = settings?.stakeholderList ?? []
   const leave = state?.availability ?? []
   const main = t.parentId ? state?.tasks.find((x) => x.id === t.parentId) : undefined
   const c = t.confirmations.length
+  const comments = commentsOf(t.id)
+  const last = comments[comments.length - 1]
   const has = (k: ConfirmKind) => t.confirmations.some((x) => x.kind === k)
   const where = c >= 2 ? 'both' : c === 0 ? 'none' : t.confirmations[0].kind
   const open = panel?.id === t.id ? panel.kind : null
@@ -329,12 +333,15 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
   const saveDate = (e: FormEvent) => {
     e.preventDefault()
     if (!date || date === t.end) return setPanel(null)
-    void run(() => api.updateTask(t.id, { end: date, ...(text.trim() ? { officeNotes: text.trim() } : {}) })).then(done(w.done.date))
+    // the reason goes into the item's comments, so everyone sees why the date moved
+    const reason = text.trim()
+    const moved = `${w.movedTo(dayShort(parseDate(date)!, l))}: ${reason}`
+    void run(() => api.updateTask(t.id, { end: date }).then((r) => (reason ? api.addComment(t.id, moved).then(() => r) : r))).then(done(w.done.date))
   }
   const saveNote = (e: FormEvent) => {
     e.preventDefault()
     if (!text.trim()) return setPanel(null)
-    void run(() => api.updateTask(t.id, { officeNotes: text.trim() })).then(done(w.done.note))
+    void run(() => api.addComment(t.id, text.trim())).then(done(w.done.note))
   }
   const savePeople = (e: FormEvent) => {
     e.preventDefault()
@@ -422,7 +429,7 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
         )}
       </dl>
 
-      {(c > 0 || t.officeNotes) && (
+      {(c > 0 || last) && (
         <div className="mt-3 flex flex-col gap-1 border-t border-line-subtle pt-3 text-xs text-fg-secondary">
           {t.confirmations.map((x) => (
             <p key={x.kind}>
@@ -431,11 +438,13 @@ function Appointment({ t, n, l, w, panel, setPanel }: { t: Task; n: number; l: L
               {when(x.at, l)}
             </p>
           ))}
-          {t.officeNotes && (
+          {last && (
             <p>
-              <span className="font-medium text-fg-primary">{w.officeNote}</span>:{' '}
+              <span className="font-medium text-fg-primary">{w.lastComment}</span> (<bdi>{last.by}</bdi>
+              {l === 'en' ? ', ' : '، '}
+              {when(last.at, l)}):{' '}
               <span dir="auto" className="whitespace-pre-wrap">
-                {t.officeNotes}
+                {last.body}
               </span>
             </p>
           )}

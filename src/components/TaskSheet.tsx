@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { CalendarCheck, ExternalLink, Plus, Stamp, Trash2, TriangleAlert, X } from 'lucide-react'
+import { CalendarCheck, ExternalLink, MessageSquare, Plus, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Sheet } from '@/components/ui/Sheet'
 import { DateInput } from '@/components/DateInput'
+import { Comments } from '@/components/Comments'
 import { ItemLog } from '@/components/ItemLog'
 import { ReadyStar } from '@/components/ReadyStar'
 import { api, type HistoryEntry } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
-import { fmtDate, fmtDay, fmtWhen, fmtTime, toArabicDigits } from '@/lib/format'
+import { fmtDay, fmtWhen, fmtTime, toArabicDigits } from '@/lib/format'
 import { arabicCheck } from '@/lib/forms'
 import { addDays, chosenStatus, coordWarnings, isoDate, isReady, itemNumbers, needsReason, parseDate, progressPatch, STATUS, stakeholdersConfirmed, statusOf, statusPatch, today, type Status } from '@/lib/schedule'
 import { CONFIRM_KINDS, EXPECTATIONS, ITEM_KINDS, PROGRESS_STAGES, TASK_STATUSES, type Expectation, type ItemKind, type OutputLink, type Stakeholder, type Task } from '@/lib/types'
@@ -32,8 +33,6 @@ type Form = Pick<
   | 'start'
   | 'end'
   | 'owner'
-  | 'notes'
-  | 'teamNotes'
   | 'outputs'
   | 'links'
   | 'sponsor'
@@ -43,13 +42,11 @@ type Form = Pick<
   | 'stakeholders'
   | 'attendees'
 >
-const FORM_KEYS = ['title', 'kind', 'label', 'priority', 'urgency', 'expectation', 'effort', 'progress', 'status', 'ready', 'start', 'end', 'owner', 'notes', 'teamNotes', 'outputs', 'links', 'sponsor', 'actualEnd', 'parentId', 'ccCoordinated', 'stakeholders', 'attendees'] as const
+const FORM_KEYS = ['title', 'kind', 'label', 'priority', 'urgency', 'expectation', 'effort', 'progress', 'status', 'ready', 'start', 'end', 'owner', 'outputs', 'links', 'sponsor', 'actualEnd', 'parentId', 'ccCoordinated', 'stakeholders', 'attendees'] as const
 const pickForm = (t: Task): Form => Object.fromEntries(FORM_KEYS.map((k) => [k, t[k]])) as Form
 /** What is sent: links without an address are dropped. */
 const tidy = (f: Form): Form => ({ ...f, links: f.links.filter((l) => l.url.trim()).map((l) => ({ ...l, name: l.name.trim(), url: l.url.trim() })) })
 
-/** What an approval note can be about (24 Nov 2026: «تم اعتماد الفيديو من النائب بتاريخ …»). */
-const APPROVED = ['الفيديو', 'العرض', 'الخطة', 'السيناريو', 'الأجندة', 'الخبر', 'التصميم']
 
 const blank = (): Form => ({
   title: '',
@@ -65,8 +62,6 @@ const blank = (): Form => ({
   start: isoDate(today()),
   end: '',
   owner: '',
-  notes: '',
-  teamNotes: '',
   outputs: [],
   links: [],
   sponsor: '',
@@ -277,19 +272,21 @@ const blankTask: Task = {
   updatedAt: 0,
   updatedBy: '',
   confirmations: [],
+  notes: '',
+  teamNotes: '',
   officeNotes: '',
 }
 
 /** Drawer to add or edit one task: one form for every field (the booklet's Sheet). */
 export function TaskSheet() {
-  const { state, editing, closeTask, canEdit, canEditAll, canConfirm, run, labels, toast } = useBoardCtx()
+  const { state, editing, closeTask, canEdit, canEditAll, canConfirm, run, labels, toast, commentsOf } = useBoardCtx()
   const tasks = useMemo(() => state?.tasks ?? [], [state?.tasks])
   const task = editing.id ? tasks.find((t) => t.id === editing.id) : undefined
   const numbers = useMemo(() => itemNumbers(tasks), [tasks])
   // the earlier notes and directions (signed-in accounts)
   const [history, setHistory] = useState<HistoryEntry[] | null>(null)
-  // «ملاحظة اعتماد» (24 Nov 2026): what was approved, and the day (today unless changed)
-  const [approval, setApproval] = useState<{ what: string; day: string } | null>(null)
+  // the comment box, to point at it when a red or amber item still needs a reason
+  const commentBox = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     setHistory(null)
     if (!editing.open || !task || !canEdit) return
@@ -316,7 +313,6 @@ export function TaskSheet() {
   useEffect(() => {
     if (!editing.open) return
     setConfirmDelete(false)
-    setApproval(null)
     if (!task) {
       loaded.current = null
       return setF(blank())
@@ -331,6 +327,13 @@ export function TaskSheet() {
 
   // a seeded draft is confirmed when the VP's own values change, or when the admin confirms as is
   const save = async (confirm: boolean) => {
+    // red or amber: the team says why in a comment before saving (18 Nov 2026; a comment since
+    // 6 Dec 2026). The VP's own comments don't count as the reason, so his saves aren't held.
+    if (editing.id && reasonNeeded && !canEditAll) {
+      toast('البند بالأحمر أو البرتقالي: اكتب السبب في تعليق، ثم احفظ.', 'error', 5000)
+      commentBox.current?.focus()
+      return
+    }
     setSaving(true)
     let ok: unknown
     if (editing.id) {
@@ -373,8 +376,10 @@ export function TaskSheet() {
   const derivedEnd = f.end || !f.expectation ? null : addDays(startD, EXPECTATIONS[f.expectation].days)
   const current = { ...(task ?? ({} as Task)), ...f }
   const st = STATUS[statusOf(current)]
-  // red or amber: the team says why (18 Nov 2026)
-  const reasonNeeded = needsReason(current)
+  // red or amber: the team says why in a comment (18 Nov 2026; comments since 6 Dec 2026)
+  const comments = task ? commentsOf(task.id) : []
+  const reasonNeeded = !!task && needsReason(current, comments)
+  const lastComment = comments[comments.length - 1]
   // «جزء من»: main items only, one level
   const hasParts = !!task && tasks.some((t) => t.parentId === task.id)
   const mains = tasks.filter((t) => !t.parentId && t.id !== task?.id).sort((a, b) => numbers.get(a.id)! - numbers.get(b.id)!)
@@ -385,13 +390,6 @@ export function TaskSheet() {
   const coordWarn = coordWarnings(current)
   // «تأكيد الموعد»: what the VP's office confirmed (shown here; confirmed on the office's page)
   const confirmations = task && f.end === task.end ? task.confirmations : []
-  const insertApproval = () => {
-    if (!approval) return
-    const d = parseDate(approval.day) ?? today()
-    const note = `تم اعتماد ${approval.what} من النائب بتاريخ ${fmtDate(d)}`
-    set('teamNotes', f.teamNotes.trim() ? `${note}\n${f.teamNotes}` : note)
-    setApproval(null)
-  }
   const known = (k: 'owner' | 'sponsor') => [...new Set(tasks.map((t) => t[k].trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar'))
 
   return (
@@ -419,6 +417,23 @@ export function TaskSheet() {
           <p role="alert" className="rounded-lg border border-danger-100 bg-danger-50 px-4 py-3 text-sm text-danger-700">
             حُذف هذا البند، فلا يمكن حفظ التغييرات عليه. يستطيع المشرف استرجاعه من سجل التعديلات.
           </p>
+        )}
+        {/* the latest comment at the top; the thread is under the form */}
+        {lastComment && (
+          <button
+            type="button"
+            onClick={() => document.getElementById('t-comments')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className="flex w-full items-start gap-2.5 rounded-lg border border-line-subtle bg-surface px-3 py-2.5 text-start transition-colors duration-fast hover:border-blue-200"
+          >
+            <MessageSquare size={16} aria-hidden className="mt-0.5 shrink-0 text-brand" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs text-fg-tertiary">
+                آخر تعليق: {lastComment.by}، {fmtTime(lastComment.at)}
+              </span>
+              <span className="line-clamp-2 text-sm text-fg-primary">{lastComment.body}</span>
+            </span>
+            <span className="shrink-0 text-xs font-medium text-brand">كل التعليقات ({toArabicDigits(comments.length)})</span>
+          </button>
         )}
         <fieldset disabled={!canEdit || gone} className="flex min-w-0 flex-col gap-5">
         {task?.draft && (
@@ -526,19 +541,6 @@ export function TaskSheet() {
             <p className="field-hint">ما ينتظره نائب الرئيس من الفريق بالضبط. يحدده نائب الرئيس.</p>
           </div>
           <CheckChips id="t-attendees" label="الحضور" options={peopleChoices} value={f.attendees} onChange={(v) => set('attendees', v)} hint="من يحضر الإطلاق أو الفعالية. يحددها نائب الرئيس أو مكتبه." />
-          {task?.officeNotes && (
-            <div className="sm:col-span-2">
-              <p className="field-label">ملاحظات مكتب النائب</p>
-              <p className="whitespace-pre-wrap rounded-lg border border-line-subtle bg-surface px-3 py-2 text-sm">{task.officeNotes}</p>
-            </div>
-          )}
-          <div className="sm:col-span-2">
-            <label htmlFor="t-notes" className="field-label">
-              توجيهات نائب الرئيس
-            </label>
-            <textarea id="t-notes" rows={3} className="field" maxLength={2000} value={f.notes} onChange={(e) => set('notes', e.target.value)} />
-            <p className="field-hint">يكتبها نائب الرئيس.</p>
-          </div>
         </Group>
 
         <Group tone="team" title="يحدّثها الفريق" note="الجهد يحدد حجم الفقاعة، والحالة تحدد اللون في المصفوفة والخط الزمني.">
@@ -627,64 +629,6 @@ export function TaskSheet() {
               يكتمل التنسيق. يُسجَّل من علّم كل خانة ومتى.
             </p>
           </div>
-          <div className="sm:col-span-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="t-team-notes" className="field-label">
-                ملاحظات الفريق
-              </label>
-              {!approval && (
-                <Button size="sm" variant="ghost" className="-mt-1.5" icon={<Stamp size={16} aria-hidden />} onClick={() => setApproval({ what: APPROVED[0], day: isoDate(today()) })}>
-                  ملاحظة اعتماد
-                </Button>
-              )}
-            </div>
-            {approval && (
-              <div role="group" aria-label="ملاحظة اعتماد" className="mb-2 flex flex-wrap items-end gap-2 rounded-lg border border-blue-100 bg-brand-soft p-2.5">
-                <div>
-                  <label htmlFor="t-approved-what" className="mb-1 block text-xs text-fg-secondary">
-                    ما الذي اعتُمد
-                  </label>
-                  <select id="t-approved-what" className="field h-10" value={approval.what} onChange={(e) => setApproval({ ...approval, what: e.target.value })}>
-                    {APPROVED.map((w) => (
-                      <option key={w} value={w}>
-                        {w}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="t-approved-day" className="mb-1 block text-xs text-fg-secondary">
-                    بتاريخ
-                  </label>
-                  <DateInput id="t-approved-day" look="field" value={approval.day} onChange={(v) => setApproval({ ...approval, day: v })} />
-                </div>
-                <Button size="sm" onClick={insertApproval}>
-                  إدراج الملاحظة
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setApproval(null)}>
-                  إلغاء
-                </Button>
-                <p className="w-full text-xs text-fg-tertiary">
-                  تُضاف في أول ملاحظات الفريق: «تم اعتماد {approval.what} من النائب بتاريخ {fmtDate(parseDate(approval.day) ?? today())}»، ثم احفظ.
-                </p>
-              </div>
-            )}
-            <textarea
-              id="t-team-notes"
-              rows={3}
-              className={cn('field', reasonNeeded && !f.teamNotes.trim() && 'border-danger-500')}
-              maxLength={2000}
-              required={reasonNeeded}
-              value={f.teamNotes}
-              onChange={(e) => set('teamNotes', e.target.value)}
-              {...arabicCheck<HTMLTextAreaElement>('البند متأخر: اكتب السبب في ملاحظات الفريق قبل الحفظ.')}
-            />
-            {reasonNeeded ? (
-              <p className="mt-1.5 text-xs font-medium text-danger-700">هذا البند بالأحمر أو البرتقالي: اكتب السبب هنا قبل الحفظ.</p>
-            ) : (
-              <p className="field-hint">آخر المستجدات: سبب أي تأخير، وما ينتظر الموافقة، وأي دعم مطلوب.</p>
-            )}
-          </div>
           <div>
             <label htmlFor="t-owner" className="field-label">
               المسؤول
@@ -757,6 +701,8 @@ export function TaskSheet() {
           </p>
         )}
         </fieldset>
+
+        {!gone && <Comments taskId={task?.id ?? null} reasonNeeded={reasonNeeded && canEdit} inputRef={commentBox} />}
 
         {task && history && history.length > 0 && <ItemLog entries={history} />}
 

@@ -35,7 +35,7 @@ const cut = (s: string) => (s.length > 40 ? `${s.slice(0, 39)}…` : s)
 /** A settings field by name; the outputs list isn't the item's «المخرج النهائي المطلوب». */
 const settingName = (field: string) => (field === 'outputs' ? 'قائمة المخرجات' : FIELD_NAMES[field] ?? field)
 
-const KIND = { task: 'البند', event: 'الفعالية', settings: '', availability: '' }
+const KIND = { task: 'البند', event: 'الفعالية', settings: '', availability: '', comment: '' }
 
 /** «أضاف إجازة للرئيس التنفيذي (٣ – ٥ ديسمبر)» */
 function leave(a: AuditEntry) {
@@ -59,6 +59,14 @@ function sentence(a: AuditEntry, names: Names) {
       n.password && 'غيّر كلمة مرور',
     ].filter(Boolean)
     return `${parts.length ? parts.join(' و') : 'عدّل'} ${acct}`
+  }
+  // «التعليقات» (6 Dec 2026)
+  if (a.entity === 'comment') {
+    const c = (a.action === 'delete' ? a.old : a.new) as { body?: string } | null
+    const body = c?.body ? `: «${cut(c.body)}»` : ''
+    if (a.action === 'create') return `علّق على البند «${a.entityTitle}»${body}`
+    if (a.action === 'delete') return `حذف تعليقًا من البند «${a.entityTitle}»${body}`
+    return `استرجع تعليقًا في البند «${a.entityTitle}»${body}`
   }
   if (a.entity === 'availability') return `${a.action === 'create' ? 'أضاف' : a.action === 'delete' ? 'حذف' : 'استرجع'} ${leave(a)}`
   if (a.field === 'confirmations' && a.entity === 'task') {
