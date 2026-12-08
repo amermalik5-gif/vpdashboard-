@@ -13,6 +13,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json tsconfig.server.json ./
 COPY server ./server
-COPY src/lib/types.ts ./src/lib/types.ts
+# the server shares the board's types and status rules (src/lib/types.ts, schedule.ts, format.ts)
+COPY src/lib ./src/lib
 EXPOSE 8080
 CMD ["node_modules/.bin/tsx", "server/index.ts"]
