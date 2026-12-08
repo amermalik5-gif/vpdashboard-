@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useBoard, type Conn } from './api'
+import { setWarnDays } from './schedule'
 import { confirms, editsAll, type AuditEntry, type BoardState, type Comment, type Option, type Task } from './types'
 
 interface Toast {
@@ -51,6 +52,8 @@ export const useBoardCtx = () => {
 
 export function BoardProvider({ children }: { children: ReactNode }) {
   const { state, audit, conn, refresh, setState } = useBoard()
+  // the colours follow the admin's «أيام التنبيه قبل الموعد»; set before anything below draws
+  setWarnDays(state?.settings.warnDays)
   const [editing, setEditing] = useState<{ open: boolean; id: string | null }>({ open: false, id: null })
   const [toasts, setToasts] = useState<Toast[]>([])
   const [readyOnly, setReadyOnly] = useState(false)

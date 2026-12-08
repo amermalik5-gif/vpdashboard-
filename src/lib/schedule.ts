@@ -44,10 +44,26 @@ export function span(t: Task): [Date, Date] {
 
 /* ---------- status ---------- */
 /**
- * The colour follows the item's status, set by the team (31 Oct 2026). Complete is always green;
- * a passed date makes an open item late; with no status set it reads from the progress.
+ * The colour is worked out from the planned date (8 Dec 2026, «خلّ الكرايتيريا سيمبل»): an item not
+ * ticked «جاهز للإطلاق» is red once its date has passed, and orange in the last days before it
+ * (Settings.warnDays, 10 at first); everything else is green. Only complete, stopped and cancelled
+ * are set by hand. Statuses chosen by hand before (on track, slightly late, late, not started) no
+ * longer count.
  */
 export type Status = Exclude<TaskStatus, ''>
+/** The statuses still set by hand; anything else is worked out. */
+export const MANUAL_STATUSES = ['done', 'on-hold', 'cancelled'] as const
+export type ManualStatus = (typeof MANUAL_STATUSES)[number]
+let warnDays = 10
+/** The days before the planned date when a not-ready item turns orange (from the admin's settings). */
+export const setWarnDays = (n: number | undefined) => {
+  if (typeof n === 'number' && Number.isFinite(n) && n >= 0) warnDays = Math.round(n)
+}
+export const getWarnDays = () => warnDays
+const days = (n: number) => (n === 1 ? 'يوم واحد' : n === 2 ? 'يومان' : n <= 10 ? `${toArabicDigits(n)} أيام` : `${toArabicDigits(n)} يومًا`)
+/** The rule in words, for the legends and the form. */
+export const statusRule = () =>
+  `الألوان تلقائية حسب تاريخ الإطلاق المخطط: أحمر إذا فات التاريخ ولم يُعلَّم «جاهز للإطلاق»، وبرتقالي إذا بقي ${days(warnDays)} أو أقل ولم يُعلَّم، وأخضر غير ذلك. «مكتملة» و«متوقفة» و«ملغاة» تُختار يدويًا.`
 export const isDone = (t: Task) => t.status === 'done' || (!t.status && t.progress >= 100)
 /** «متوقفة»: stopped on someone's direction; neither open nor late. */
 export const isOnHold = (t: Task) => t.status === 'on-hold'
@@ -56,10 +72,16 @@ export const isCancelled = (t: Task) => t.status === 'cancelled'
 export const isOpen = (t: Task) => !isDone(t) && !isOnHold(t) && !isCancelled(t)
 /** Ticked «جاهز للإطلاق» and not launched yet (once complete, the star has done its job). */
 export const isReady = (t: Task) => t.ready && isOpen(t)
-/** The status the team chose (what the drop-downs show). An overdue item keeps it, though it counts as «متأخرة». */
-export const chosenStatus = (t: Task): Status => (isDone(t) ? 'done' : t.status || (t.progress > 0 ? 'on-track' : 'not-started'))
-/** The status the board shows: complete, else overdue («متأخرة»), else the chosen one. */
-export const statusOf = (t: Task): Status => (isDone(t) ? 'done' : isOverdue(t) ? 'late' : chosenStatus(t))
+/** What the status menus show: complete, stopped or cancelled, set by hand; '' = worked out from the date. */
+export const chosenStatus = (t: Task): ManualStatus | '' => (isDone(t) ? 'done' : isOnHold(t) ? 'on-hold' : isCancelled(t) ? 'cancelled' : '')
+/** The colour from the date: red after it, orange in the last `warnDays` before it, unless ticked ready. */
+export function autoStatus(t: Task, now = today()): 'on-track' | 'at-risk' | 'late' {
+  if (t.ready || t.actualEnd || !hasDate(t)) return 'on-track'
+  const left = daysBetween(now, span(t)[1])
+  return left < 0 ? 'late' : left <= warnDays ? 'at-risk' : 'on-track'
+}
+/** The status the board shows: the one set by hand (complete, stopped, cancelled), else the worked-out one. */
+export const statusOf = (t: Task): Status => chosenStatus(t) || autoStatus(t)
 /** `ink`: the colour of a number written on the status colour (navy on the light ones, so it stays readable). */
 export const STATUS: Record<Status, { name: string; color: string; ink: string }> = {
   'not-started': { name: TASK_STATUSES['not-started'], color: 'var(--status-not-started)', ink: 'var(--nwc-blue-900)' },
@@ -70,16 +92,20 @@ export const STATUS: Record<Status, { name: string; color: string; ink: string }
   'on-hold': { name: TASK_STATUSES['on-hold'], color: 'var(--status-on-hold)', ink: '#fff' },
   cancelled: { name: TASK_STATUSES.cancelled, color: 'var(--status-cancelled)', ink: 'var(--nwc-blue-900)' },
 }
-/** The patch for a new status: complete also fills the progress. */
-export const statusPatch = (status: Status): Partial<Task> => (status === 'done' ? { status, progress: 100 } : { status })
+/**
+ * The patch for a status chosen in a menu: complete also fills the progress; back to «تلقائي» from
+ * complete takes the progress to the last stage before the launch, so the item isn't complete again.
+ */
+export const statusPatch = (status: ManualStatus | '', t?: Pick<Task, 'progress'>): Partial<Task> =>
+  status === 'done' ? { status, progress: 100 } : !status && (t?.progress ?? 0) >= 100 ? { status, progress: 90 } : { status }
 /** The patch for a new progress: 100% completes the item, going back below reopens it. */
 export const progressPatch = (t: Task, progress: number): Partial<Task> =>
   progress >= 100 && t.status && t.status !== 'done' ? { progress, status: 'done' } : progress < 100 && t.status === 'done' ? { progress, status: '' } : { progress }
 
 /** The item has a date: one set by the VP, or one estimated from an expected duration. */
 export const hasDate = (t: Task) => !!t.end || !!t.expectation
-/** Open, dated, not launched yet (no actual launch date), and its day has passed. */
-export const isOverdue = (t: Task, now = today()) => isOpen(t) && !t.actualEnd && hasDate(t) && span(t)[1] < now
+/** Open, dated, not launched yet (no actual launch date) nor ticked ready, and its day has passed. */
+export const isOverdue = (t: Task, now = today()) => isOpen(t) && !t.ready && !t.actualEnd && hasDate(t) && span(t)[1] < now
 /**
  * Red or amber with no word from the team on why (18 Nov 2026: every red or amber item says why).
  * Since 6 Dec 2026 the why is a comment by the team (or the admin): the VP's and his office's don't count.

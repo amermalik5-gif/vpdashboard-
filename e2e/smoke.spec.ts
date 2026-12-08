@@ -369,14 +369,33 @@ test('every item is in the matrix and on the timeline; awards sit at the preside
   await expect(page.getByLabel('بنود بلا تاريخ').getByRole('button', { name: 'جائزة أزري' })).toBeVisible()
 })
 
-test('the team sets the status, and the colour follows it', async ({ page, request }) => {
+test('the colour is worked out from the date and «جاهز للإطلاق»; complete, stopped and cancelled are chosen', async ({ page, request }) => {
+  await apiSignIn(request)
+  const t = async (title: string, data: Record<string, unknown>) => (await request.post('/api/tasks', { data: { title, owner: 'نور', ...data } })).json()
+  const past = await t('بند فات موعده', { end: iso(-2) })
+  const soon = await t('بند موعده قريب', { end: iso(5) })
+  const far = await t('بند موعده بعيد', { end: iso(30) })
+  const ready = await t('بند قريب وجاهز', { end: iso(5), ready: true })
   await page.goto('/')
+  const colour = (title: string) => page.locator('table tr', { hasText: title }).locator('td').first().locator('[title]')
+  await expect(colour('بند فات موعده')).toHaveAttribute('title', 'متأخرة')
+  await expect(colour('بند موعده قريب')).toHaveAttribute('title', 'متأخرة قليلًا')
+  await expect(colour('بند موعده بعيد')).toHaveAttribute('title', 'على المسار')
+  await expect(colour('بند قريب وجاهز')).toHaveAttribute('title', 'على المسار')
+  // the rule is in the legend
+  await expect(page.locator('#matrix')).toContainText('أحمر إذا فات التاريخ ولم يُعلَّم «جاهز للإطلاق»')
+  // the admin's «أيام التنبيه قبل الموعد»: 3 days, so 5 days away is green
+  expect((await request.put('/api/settings', { data: { warnDays: 3 } })).status()).toBe(200)
+  await expect(colour('بند موعده قريب')).toHaveAttribute('title', 'على المسار')
+  expect((await request.put('/api/settings', { data: { warnDays: 10 } })).status()).toBe(200)
+  for (const x of [past, soon, far, ready]) await request.delete(`/api/tasks/${x.id}`)
+
   await signIn(page, { username: 'noor', password: 'noor-pass-1' })
   const name = 'فيديو الذكاء الاصطناعي'
   const status = page.getByLabel(`الحالة — ${name}`, { exact: true })
-  await expect(status).toHaveValue('not-started')
-  await status.selectOption('at-risk')
-  await expect.poll(async () => (await tasksOf(request)).find((t) => t.title === name)!.status).toBe('at-risk')
+  // the menu: the worked-out status, or complete, stopped, cancelled
+  await expect(status).toHaveValue('')
+  await expect(status.locator('option')).toHaveCount(4)
   // complete is always green, and fills the progress
   await status.selectOption('done')
   await expect
@@ -725,17 +744,25 @@ test('a small nudge of a bubble keeps its values; a real drag changes them', asy
   await request.delete(`/api/tasks/${made.id}`)
 })
 
-test('an overdue item keeps the status the team chose in its menu, with the overdue badge beside it', async ({ page, request }) => {
+test('an overdue item turns red by itself, with the overdue badge, until it is ticked ready', async ({ page, request }) => {
   await apiSignIn(request)
   const title = 'بند فات تاريخه'
+  // a status chosen by hand before 8 Dec 2026 no longer counts
   const made = await (await request.post('/api/tasks', { data: { title, start: iso(-20), end: iso(-3), status: 'on-track', progress: 30 } })).json()
   await page.goto('/')
   await signIn(page)
-  await expect(page.getByLabel(`الحالة — ${title}`, { exact: true })).toHaveValue('on-track')
-  await expect(page.locator('table tr').filter({ hasText: title }).getByText('متأخرة ٣ أيام')).toBeVisible()
+  const status = page.getByLabel(`الحالة — ${title}`, { exact: true })
+  await expect(status).toHaveValue('')
+  await expect(status.locator('option:checked')).toHaveText('متأخرة')
+  const row = page.locator('table tr').filter({ hasText: title })
+  await expect(row.getByText('متأخرة ٣ أيام')).toBeVisible()
   await page.locator('table').getByRole('button', { name: title, exact: true }).click()
-  await expect(page.locator('#t-status')).toHaveValue('on-track')
-  await expect(page.getByText('فات تاريخ هذا البند، فيظهر «متأخرة»')).toBeVisible()
+  await expect(page.locator('#t-status option:checked')).toHaveText('متأخرة (تلقائي)')
+  await page.keyboard.press('Escape')
+  // ticked ready: never red or orange
+  await request.patch(`/api/tasks/${made.id}`, { data: { ready: true } })
+  await expect(row.getByText('متأخرة ٣ أيام')).toHaveCount(0)
+  await expect(status.locator('option:checked')).toHaveText('على المسار')
   await request.delete(`/api/tasks/${made.id}`)
 })
 
@@ -775,7 +802,8 @@ test('a team account updates the team notes, links, sponsor, actual launch date 
 test('the form asks for an owner, and for a reason when an item is red or amber', async ({ page, request, playwright }) => {
   await apiSignIn(request)
   const title = 'بند متأخر قليلًا بلا سبب'
-  const made = await (await request.post('/api/tasks', { data: { title, status: 'at-risk' } })).json()
+  // orange: five days to go, and not ticked ready
+  const made = await (await request.post('/api/tasks', { data: { title, end: iso(5) } })).json()
   // the VP's comment is no reason: the team says why
   const vp = await playwright.request.newContext({ baseURL: 'http://localhost:3099' })
   await apiSignIn(vp, { username: 'vp', password: 'vp-pass-123' })
@@ -810,7 +838,7 @@ test('the form asks for an owner, and for a reason when an item is red or amber'
 test('«متوقفة» never turns red, and an actual launch date ends «متأخرة»', async ({ page, request }) => {
   await apiSignIn(request)
   const held = await (await request.post('/api/tasks', { data: { title: 'بند متوقف', owner: 'نور', end: iso(-5), status: 'on-hold' } })).json()
-  const late = await (await request.post('/api/tasks', { data: { title: 'بند فات تاريخه وأُطلق', owner: 'نور', end: iso(-5), status: 'on-track' } })).json()
+  const late = await (await request.post('/api/tasks', { data: { title: 'بند فات تاريخه وأُطلق', owner: 'نور', end: iso(-5) } })).json()
   await page.goto('/')
   const heldRow = page.locator('table tr').filter({ hasText: 'بند متوقف' })
   const lateRow = page.locator('table tr').filter({ hasText: 'بند فات تاريخه وأُطلق' })

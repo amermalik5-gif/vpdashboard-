@@ -8,7 +8,7 @@ import { api } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { toArabicDigits } from '@/lib/format'
-import { STATUS, isCancelled, isReady, itemNumbers, spreadBubbles, statusOf } from '@/lib/schedule'
+import { STATUS, isCancelled, isReady, itemNumbers, spreadBubbles, statusOf, statusRule } from '@/lib/schedule'
 import type { Task } from '@/lib/types'
 
 /* plot geometry (SVG units). RTL: urgency grows toward the LEFT, priority toward the top. */
@@ -302,7 +302,7 @@ export function Matrix() {
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-fg-secondary">
-        {(Object.keys(STATUS) as (keyof typeof STATUS)[]).filter((k) => k !== 'cancelled').map((k) => (
+        {(Object.keys(STATUS) as (keyof typeof STATUS)[]).filter((k) => k !== 'cancelled' && k !== 'not-started').map((k) => (
           <span key={k} className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATUS[k].color }} />
             {STATUS[k].name}
@@ -312,6 +312,7 @@ export function Matrix() {
           <ReadyStar size={12} />
           جاهز للإطلاق
         </span>
+        <p className="w-full text-fg-tertiary">{statusRule()}</p>
       </div>
     </Card>
   )

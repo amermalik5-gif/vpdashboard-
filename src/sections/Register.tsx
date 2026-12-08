@@ -11,7 +11,7 @@ import { api } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { fmtDay, fmtWhen, toArabicDigits } from '@/lib/format'
-import { STATUS, chosenStatus, coordIssues, coordWarnings, daysOverdue, hasDate, isOverdue, isReady, itemNumbers, needsReason, parseDate, progressPatch, span, statusOf, statusPatch, type Status } from '@/lib/schedule'
+import { STATUS, autoStatus, chosenStatus, coordIssues, coordWarnings, daysOverdue, hasDate, isOverdue, isReady, itemNumbers, MANUAL_STATUSES, needsReason, parseDate, progressPatch, span, statusOf, statusPatch, type ManualStatus, type Status } from '@/lib/schedule'
 import { ITEM_KINDS, ROLE_LIMITS, TASK_STATUSES, type ItemKind, type OutputLink, type Task } from '@/lib/types'
 
 type Sort = 'order' | 'rank' | 'late' | 'end' | 'progress' | 'recent'
@@ -246,9 +246,10 @@ function Progress({ t }: { t: Task }) {
 
 const KIND_OPTIONS: [string, string][] = [['', '—'], ...(Object.entries(ITEM_KINDS) as [string, string][])]
 /** The status chips, in the order of the work; complete and cancelled come last and start hidden. */
-const STATUS_ORDER: Status[] = ['not-started', 'on-track', 'at-risk', 'late', 'on-hold', 'done', 'cancelled']
+const STATUS_ORDER: Status[] = ['on-track', 'at-risk', 'late', 'on-hold', 'done', 'cancelled']
 const SHOWN_FIRST = STATUS_ORDER.filter((k) => k !== 'done' && k !== 'cancelled')
-const STATUS_OPTIONS = Object.entries(TASK_STATUSES) as [Status, string][]
+/** The status menu: the worked-out status (as it stands now), or one of the three set by hand. */
+const statusOptions = (t: Task): [string, string][] => [['', STATUS[autoStatus(t)].name], ...MANUAL_STATUSES.map((k): [string, string] => [k, TASK_STATUSES[k]])]
 
 /**
  * The wide table's scroller. When the columns don't all fit (13" laptops, tablets), a fade on the
@@ -559,7 +560,7 @@ export function Register() {
                     />
                   </td>
                   <td className="py-2">
-                    <SelectCell team className="min-w-[118px]" label={`الحالة — ${name}`} value={chosenStatus(t)} options={STATUS_OPTIONS} onSave={(v) => save(t, statusPatch(v as Status))} />
+                    <SelectCell team className="min-w-[118px]" label={`الحالة — ${name}`} value={chosenStatus(t)} options={statusOptions(t)} onSave={(v) => save(t, statusPatch(v as ManualStatus | '', t))} />
                   </td>
                   <td className="py-2 text-center">
                     <input

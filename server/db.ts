@@ -344,6 +344,8 @@ export const deleteAvailability = (id: string) => db.prepare('DELETE FROM availa
 /* ---------- settings ---------- */
 export const DEFAULT_SETTINGS: Settings = {
   weeklyCapacity: 8,
+  // orange this many days before the planned date, while not ticked ready (8 Dec 2026)
+  warnDays: 10,
   labels: [
     { id: 'ceo', name: 'الرئيس التنفيذي' },
     { id: 'evp', name: 'نائب الرئيس التنفيذي' },

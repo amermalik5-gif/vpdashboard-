@@ -392,6 +392,7 @@ export function AdminPanel() {
     run(
       () =>
         api.saveSettings({
+          warnDays: s.warnDays,
           labels: s.labels.filter((l) => l.name.trim()),
           outputs: [...new Set(s.outputs.map((o) => o.trim()).filter(Boolean))],
           linkTypes: [...new Set(s.linkTypes.map((o) => o.trim()).filter(Boolean))],
@@ -406,6 +407,26 @@ export function AdminPanel() {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <Card padding="none" className="p-4 md:p-6">
+        <div className="mb-8 border-b border-line-subtle pb-6">
+          <h4 className="font-medium">
+            <label htmlFor="s-warn-days">أيام التنبيه قبل الموعد</label>
+          </h4>
+          <p className="mb-3 text-xs text-fg-tertiary">
+            البند الذي لم يُعلَّم «جاهز للإطلاق» يصبح برتقاليًا حين يبقى على تاريخ إطلاقه المخطط هذا العدد من الأيام أو أقل، وأحمر بعد التاريخ.
+          </p>
+          <span className="flex items-center gap-2 text-sm">
+            <input
+              id="s-warn-days"
+              type="number"
+              min={1}
+              max={60}
+              className="field h-9 w-24 tabular"
+              value={s.warnDays}
+              onChange={(e) => setS({ ...s, warnDays: Math.max(1, Math.min(60, Number(e.target.value) || 1)) })}
+            />
+            أيام
+          </span>
+        </div>
         <div className="grid gap-8 md:grid-cols-2">
           <OptionList
             title="المستويات"
