@@ -12,7 +12,7 @@ import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { fmtDay, fmtWhen, fmtTime, toArabicDigits } from '@/lib/format'
 import { arabicCheck } from '@/lib/forms'
-import { addDays, chosenStatus, coordWarnings, isoDate, isReady, itemNumbers, needsReason, parseDate, progressPatch, STATUS, stakeholdersConfirmed, statusOf, statusPatch, today, type Status } from '@/lib/schedule'
+import { addDays, autoStatus, chosenStatus, coordWarnings, isoDate, isReady, itemNumbers, MANUAL_STATUSES, needsReason, parseDate, progressPatch, STATUS, stakeholdersConfirmed, statusOf, statusPatch, statusRule, today, type ManualStatus } from '@/lib/schedule'
 import { CONFIRM_KINDS, EXPECTATIONS, ITEM_KINDS, PROGRESS_STAGES, TASK_STATUSES, type Expectation, type ItemKind, type OutputLink, type Stakeholder, type Task } from '@/lib/types'
 
 /** Fields the VP sets (the shaded group); changing one confirms a seeded draft. */
@@ -570,15 +570,17 @@ export function TaskSheet() {
               <span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ background: st.color }} />
             </label>
             <div>
-              <select id="t-status" className="field" value={chosenStatus(current)} onChange={(e) => setF((x) => ({ ...x, ...statusPatch(e.target.value as Status) }))}>
-                {(Object.entries(TASK_STATUSES) as [Status, string][]).map(([k, name]) => (
+              <select id="t-status" className="field" value={chosenStatus(current)} onChange={(e) => setF((x) => ({ ...x, ...statusPatch(e.target.value as ManualStatus | '', x) }))}>
+                {/* worked out from the date (8 Dec 2026); only these three are chosen by hand */}
+                <option value="">{STATUS[autoStatus(current)].name} (تلقائي)</option>
+                {MANUAL_STATUSES.map((k) => (
                   <option key={k} value={k}>
-                    {name}
+                    {TASK_STATUSES[k]}
                   </option>
                 ))}
               </select>
             </div>
-            <p className="field-hint">{statusOf(current) === 'late' && chosenStatus(current) !== 'late' ? 'فات تاريخ هذا البند، فيظهر «متأخرة» حتى يكتمل أو يتغيّر تاريخه.' : 'المكتملة خضراء دائمًا، وما فات تاريخه يصبح «متأخرة».'}</p>
+            <p className="field-hint">{statusRule()}</p>
           </div>
           <div className="sm:col-span-2">
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line-subtle p-3 hover:bg-neutral-25">

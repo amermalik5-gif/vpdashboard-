@@ -33,6 +33,7 @@ import * as store from './db.ts'
 import { snapshot } from './backup.ts'
 import { ADMIN_NAME, ADMIN_USERNAME, checkPassword, currentUser, endSession, hashPassword, rateLimit, requireAdmin, requireConfirmer, requireEditor, requireVP, startSession, upgradeSession, verifyPassword } from './auth.ts'
 import { riyadhDay, riyadhTime } from './time.ts'
+import { setWarnDays, STATUS, statusOf } from '../src/lib/schedule.ts'
 
 /* ---------- live updates (Server-Sent Events) ---------- */
 let version = Date.now()
@@ -303,7 +304,8 @@ const csvCell = (v: unknown) => {
 }
 
 api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
-  const { labels } = store.getSettings()
+  const { labels, warnDays } = store.getSettings()
+  setWarnDays(warnDays)
   const labelName = (id: string) => labels.find((l) => l.id === id)?.name ?? id
   const head = ['المهمة / الفعالية', 'النوع', 'الفئة', 'المستوى', 'درجة الأهمية', 'مستوى الاستعجال', 'المدة المتوقعة', 'الجهد', 'نسبة الإنجاز', 'الحالة', 'جاهز للإطلاق', 'تاريخ البدء', 'التاريخ', 'تاريخ الإطلاق الفعلي', 'المسؤول', 'الراعي (المدير العام)', 'جزء من', 'المخرج النهائي المطلوب', 'التعليقات', 'روابط المخرجات', 'التنسيق مع الاتصال المؤسسي', 'الجهات المعنية', 'الحضور', 'تأكيد الموعد', 'بانتظار التأكيد', 'آخر تعديل بواسطة', 'آخر تعديل (بتوقيت الرياض)']
   const all = store.listTasks()
@@ -321,7 +323,8 @@ api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
     t.expectation ? EXPECTATIONS[t.expectation].name : '',
     t.effort,
     t.progress,
-    t.status ? TASK_STATUSES[t.status] : '',
+    // the status the board shows: set by hand (complete, stopped, cancelled) or worked out from the date
+    STATUS[statusOf(t)].name,
     t.ready ? 'نعم' : 'لا',
     t.start,
     t.end,
@@ -428,6 +431,7 @@ api.post(
     const st = b.settings
     const settings: Partial<Settings> = {
       weeklyCapacity: intIn(st.weeklyCapacity, 1, 1000, 'الطاقة الأسبوعية', false)!,
+      ...(st.warnDays != null ? { warnDays: intIn(st.warnDays, 1, 60, 'أيام التنبيه قبل الموعد', false)! } : {}),
       labels: cleanOptions(st.labels, 'المستويات'),
       eventTypes: cleanOptions(st.eventTypes, 'أنواع الفعاليات'),
       categories: Array.isArray(st.categories) ? [...new Set(st.categories.map((c) => str(c, 80, 'الفئة')).filter(Boolean))] : [],
@@ -838,6 +842,7 @@ api.put(
     const before = store.getSettings()
     const next: Partial<Settings> = {}
     if ('weeklyCapacity' in body) next.weeklyCapacity = intIn(body.weeklyCapacity, 1, 1000, 'الطاقة الأسبوعية', false)!
+    if ('warnDays' in body) next.warnDays = intIn(body.warnDays, 1, 60, 'أيام التنبيه قبل الموعد', false)!
     if ('labels' in body) next.labels = cleanOptions(body.labels, 'المستويات')
     if ('eventTypes' in body) next.eventTypes = cleanOptions(body.eventTypes, 'أنواع الفعاليات')
     if ('categories' in body) {

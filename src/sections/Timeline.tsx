@@ -7,7 +7,7 @@ import { api } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { countItems, fmtDate, fmtDay, fmtMonth, toArabicDigits } from '@/lib/format'
-import { addDays, isCancelled, isOnHold, isoDate, isOverdue, isReady, itemNumbers, packRows, parseDate, span, STATUS, statusOf, today, weekStart, type Status } from '@/lib/schedule'
+import { addDays, isCancelled, isOnHold, isoDate, statusRule, isOverdue, isReady, itemNumbers, packRows, parseDate, span, STATUS, statusOf, today, weekStart, type Status } from '@/lib/schedule'
 import { ITEM_KINDS, TASK_STATUSES, type ItemKind, type Task } from '@/lib/types'
 
 type View = 'timeline' | 'calendar'
@@ -129,7 +129,7 @@ export function Timeline() {
           { key: '__none', name: 'بدون مستوى', color: 'var(--level-none)' },
           { key: '__hold', name: TASK_STATUSES['on-hold'], color: STATUS['on-hold'].color },
         ]
-      : (Object.keys(STATUS) as Status[]).filter((k) => k !== 'cancelled').map((k) => ({ key: k, name: STATUS[k].name, color: STATUS[k].color }))
+      : (Object.keys(STATUS) as Status[]).filter((k) => k !== 'cancelled' && k !== 'not-started').map((k) => ({ key: k, name: STATUS[k].name, color: STATUS[k].color }))
   // «متوقفة» is grey in both views, so stopped work never reads as planned
   const colorOf = (t: Task) => (isOnHold(t) ? STATUS['on-hold'].color : view === 'calendar' ? calendarColor(t) : STATUS[statusOf(t)].color)
 
@@ -428,6 +428,7 @@ export function Timeline() {
         className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line-subtle px-4 py-3 text-xs text-fg-secondary md:px-5"
         aria-label="دليل الألوان"
       >
+        {view === 'timeline' && <p className="w-full text-fg-tertiary">{statusRule()}</p>}
         {view === 'calendar' && <span className="font-medium text-fg-primary">اللون:</span>}
         {legend.map((l) => (
           <span key={l.key} className="inline-flex items-center gap-1.5">

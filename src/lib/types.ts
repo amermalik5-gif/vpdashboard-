@@ -192,6 +192,8 @@ export interface Option {
 
 export interface Settings {
   weeklyCapacity: number
+  /** the days before the planned date when an item not ticked ready turns orange (8 Dec 2026) */
+  warnDays: number
   labels: Option[]
   categories: string[]
   eventTypes: Option[]
@@ -370,6 +372,7 @@ export const FIELD_NAMES: Record<string, string> = {
   date: 'التاريخ',
   type: 'النوع',
   weeklyCapacity: 'الطاقة الأسبوعية',
+  warnDays: 'أيام التنبيه قبل الموعد',
   labels: 'قائمة المستويات',
   categories: 'قائمة الفئات',
   eventTypes: 'أنواع الفعاليات',
