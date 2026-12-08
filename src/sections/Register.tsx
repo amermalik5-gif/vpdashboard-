@@ -246,7 +246,7 @@ function Progress({ t }: { t: Task }) {
 
 const KIND_OPTIONS: [string, string][] = [['', '—'], ...(Object.entries(ITEM_KINDS) as [string, string][])]
 /** The status chips, in the order of the work; complete and cancelled come last and start hidden. */
-const STATUS_ORDER: Status[] = ['on-track', 'at-risk', 'late', 'on-hold', 'done', 'cancelled']
+const STATUS_ORDER: Status[] = ['no-date', 'on-track', 'at-risk', 'late', 'on-hold', 'done', 'cancelled']
 const SHOWN_FIRST = STATUS_ORDER.filter((k) => k !== 'done' && k !== 'cancelled')
 /** The status menu: the worked-out status (as it stands now), or one of the three set by hand. */
 const statusOptions = (t: Task): [string, string][] => [['', STATUS[autoStatus(t)].name], ...MANUAL_STATUSES.map((k): [string, string] => [k, TASK_STATUSES[k]])]

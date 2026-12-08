@@ -376,19 +376,25 @@ test('the colour is worked out from the date and «جاهز للإطلاق»; co
   const soon = await t('بند موعده قريب', { end: iso(5) })
   const far = await t('بند موعده بعيد', { end: iso(30) })
   const ready = await t('بند قريب وجاهز', { end: iso(5), ready: true })
+  // no planned date and no expected time: grey «بلا تاريخ»; an expected time gives an estimated date
+  const undated = await t('بند بلا تاريخ', {})
+  const estimated = await t('بند بمدة متوقعة', { expectation: 'q' })
   await page.goto('/')
   const colour = (title: string) => page.locator('table tr', { hasText: title }).locator('td').first().locator('[title]')
   await expect(colour('بند فات موعده')).toHaveAttribute('title', 'متأخرة')
   await expect(colour('بند موعده قريب')).toHaveAttribute('title', 'متأخرة قليلًا')
   await expect(colour('بند موعده بعيد')).toHaveAttribute('title', 'على المسار')
   await expect(colour('بند قريب وجاهز')).toHaveAttribute('title', 'على المسار')
+  await expect(colour('بند بلا تاريخ')).toHaveAttribute('title', 'بلا تاريخ')
+  await expect(colour('بند بمدة متوقعة')).toHaveAttribute('title', 'على المسار')
+  await expect(page.getByRole('group', { name: 'تصفية حسب الحالة' }).getByRole('button', { name: /^بلا تاريخ/ })).toBeVisible()
   // the rule is in the legend
   await expect(page.locator('#matrix')).toContainText('أحمر إذا فات التاريخ ولم يُعلَّم «جاهز للإطلاق»')
   // the admin's «أيام التنبيه قبل الموعد»: 3 days, so 5 days away is green
   expect((await request.put('/api/settings', { data: { warnDays: 3 } })).status()).toBe(200)
   await expect(colour('بند موعده قريب')).toHaveAttribute('title', 'على المسار')
   expect((await request.put('/api/settings', { data: { warnDays: 10 } })).status()).toBe(200)
-  for (const x of [past, soon, far, ready]) await request.delete(`/api/tasks/${x.id}`)
+  for (const x of [past, soon, far, ready, undated, estimated]) await request.delete(`/api/tasks/${x.id}`)
 
   await signIn(page, { username: 'noor', password: 'noor-pass-1' })
   const name = 'فيديو الذكاء الاصطناعي'

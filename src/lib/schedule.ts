@@ -50,7 +50,8 @@ export function span(t: Task): [Date, Date] {
  * are set by hand. Statuses chosen by hand before (on track, slightly late, late, not started) no
  * longer count.
  */
-export type Status = Exclude<TaskStatus, ''>
+/** «بلا تاريخ» (8 Dec 2026): worked out, never chosen, for an item with no planned date and no expected time. */
+export type Status = Exclude<TaskStatus, ''> | 'no-date'
 /** The statuses still set by hand; anything else is worked out. */
 export const MANUAL_STATUSES = ['done', 'on-hold', 'cancelled'] as const
 export type ManualStatus = (typeof MANUAL_STATUSES)[number]
@@ -63,7 +64,7 @@ export const getWarnDays = () => warnDays
 const days = (n: number) => (n === 1 ? 'يوم واحد' : n === 2 ? 'يومان' : n <= 10 ? `${toArabicDigits(n)} أيام` : `${toArabicDigits(n)} يومًا`)
 /** The rule in words, for the legends and the form. */
 export const statusRule = () =>
-  `الألوان تلقائية حسب تاريخ الإطلاق المخطط: أحمر إذا فات التاريخ ولم يُعلَّم «جاهز للإطلاق»، وبرتقالي إذا بقي ${days(warnDays)} أو أقل ولم يُعلَّم، وأخضر غير ذلك. «مكتملة» و«متوقفة» و«ملغاة» تُختار يدويًا.`
+  `الألوان تلقائية حسب تاريخ الإطلاق المخطط: أحمر إذا فات التاريخ ولم يُعلَّم «جاهز للإطلاق»، وبرتقالي إذا بقي ${days(warnDays)} أو أقل ولم يُعلَّم، وأخضر غير ذلك، ورمادي «بلا تاريخ» حتى يُحدَّد تاريخ أو مدة متوقعة. «مكتملة» و«متوقفة» و«ملغاة» تُختار يدويًا.`
 export const isDone = (t: Task) => t.status === 'done' || (!t.status && t.progress >= 100)
 /** «متوقفة»: stopped on someone's direction; neither open nor late. */
 export const isOnHold = (t: Task) => t.status === 'on-hold'
@@ -74,9 +75,15 @@ export const isOpen = (t: Task) => !isDone(t) && !isOnHold(t) && !isCancelled(t)
 export const isReady = (t: Task) => t.ready && isOpen(t)
 /** What the status menus show: complete, stopped or cancelled, set by hand; '' = worked out from the date. */
 export const chosenStatus = (t: Task): ManualStatus | '' => (isDone(t) ? 'done' : isOnHold(t) ? 'on-hold' : isCancelled(t) ? 'cancelled' : '')
-/** The colour from the date: red after it, orange in the last `warnDays` before it, unless ticked ready. */
-export function autoStatus(t: Task, now = today()): 'on-track' | 'at-risk' | 'late' {
-  if (t.ready || t.actualEnd || !hasDate(t)) return 'on-track'
+/**
+ * The colour from the date: red after it, orange in the last `warnDays` before it, unless ticked
+ * ready; grey «بلا تاريخ» while there is no date at all (no planned date, no expected time), so it
+ * stands out until someone sets one.
+ */
+export function autoStatus(t: Task, now = today()): 'on-track' | 'at-risk' | 'late' | 'no-date' {
+  if (t.actualEnd) return 'on-track'
+  if (!hasDate(t)) return 'no-date'
+  if (t.ready) return 'on-track'
   const left = daysBetween(now, span(t)[1])
   return left < 0 ? 'late' : left <= warnDays ? 'at-risk' : 'on-track'
 }
@@ -91,6 +98,7 @@ export const STATUS: Record<Status, { name: string; color: string; ink: string }
   done: { name: TASK_STATUSES.done, color: 'var(--status-done)', ink: '#fff' },
   'on-hold': { name: TASK_STATUSES['on-hold'], color: 'var(--status-on-hold)', ink: '#fff' },
   cancelled: { name: TASK_STATUSES.cancelled, color: 'var(--status-cancelled)', ink: 'var(--nwc-blue-900)' },
+  'no-date': { name: 'بلا تاريخ', color: 'var(--status-no-date)', ink: 'var(--nwc-blue-900)' },
 }
 /**
  * The patch for a status chosen in a menu: complete also fills the progress; back to «تلقائي» from

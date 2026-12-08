@@ -33,7 +33,7 @@ import * as store from './db.ts'
 import { snapshot } from './backup.ts'
 import { ADMIN_NAME, ADMIN_USERNAME, checkPassword, currentUser, endSession, hashPassword, rateLimit, requireAdmin, requireConfirmer, requireEditor, requireVP, startSession, upgradeSession, verifyPassword } from './auth.ts'
 import { riyadhDay, riyadhTime } from './time.ts'
-import { setWarnDays, statusOf } from '../src/lib/schedule.ts'
+import { setWarnDays, STATUS, statusOf } from '../src/lib/schedule.ts'
 
 /* ---------- live updates (Server-Sent Events) ---------- */
 let version = Date.now()
@@ -324,7 +324,7 @@ api.get('/backup/tasks.csv', requireAdmin, (_req, res) => {
     t.effort,
     t.progress,
     // the status the board shows: set by hand (complete, stopped, cancelled) or worked out from the date
-    TASK_STATUSES[statusOf(t)],
+    STATUS[statusOf(t)].name,
     t.ready ? 'نعم' : 'لا',
     t.start,
     t.end,
