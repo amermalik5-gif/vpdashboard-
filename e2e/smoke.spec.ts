@@ -359,9 +359,11 @@ test('every item is in the matrix and on the timeline; awards sit at the preside
   expect(tasks.find((t) => t.title === 'جوائز Gartner')!.label).toBe('ceo')
   await page.goto('/')
   // every item has a numbered bubble: the unscored ones wait in the tray under the plot
-  await expect(page.locator('#matrix svg g[role="button"]')).toHaveCount(tasks.length)
+  // complete and cancelled items aren't on the matrix
+  const open = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled' && !(!t.status && (t.progress as number) >= 100))
+  await expect(page.locator('#matrix svg g[role="button"]')).toHaveCount(open.length)
   await expect(page.getByRole('group', { name: 'مصفوفة المهام حسب درجة الأهمية ومستوى الاستعجال' })).toContainText('لم تُقيَّم بعد')
-  await expect(page.getByRole('list', { name: 'أرقام البنود في المصفوفة' }).getByRole('listitem')).toHaveCount(tasks.length)
+  await expect(page.getByRole('list', { name: 'أرقام البنود في المصفوفة' }).getByRole('listitem')).toHaveCount(open.length)
   // the legend has the colours only
   await expect(page.locator('#matrix')).not.toContainText('الجهد غير محدد')
   await expect(page.locator('#matrix')).not.toContainText('بانتظار الموافقة')
@@ -410,6 +412,9 @@ test('the colour is worked out from the date and «جاهز للإطلاق»; co
       return `${t.status}|${t.progress}`
     })
     .toBe('done|100')
+  // once complete, it leaves the matrix and the list beside it
+  await expect(page.getByRole('list', { name: 'أرقام البنود في المصفوفة' }).getByRole('button', { name: new RegExp(name) })).toHaveCount(0)
+  await expect(page.locator('#matrix')).toContainText('البنود المكتملة والملغاة لا تظهر هنا')
   expect((await page.request.patch(`/api/tasks/${(await tasksOf(request))[0].id}`, { data: { status: 'nope' } })).status()).toBe(400)
 })
 
@@ -417,6 +422,10 @@ test('a VP-level account drags the list beside the matrix to change the order an
   await page.goto('/')
   await signIn(page, { username: 'sara', password: 'sara-pass-1' })
   const key = page.getByRole('list', { name: 'أرقام البنود في المصفوفة' })
+  // an earlier test completed item 3, which takes it off the matrix: open it again for this one
+  await apiSignIn(request)
+  const third = (await tasksOf(request)).find((t) => t.title === 'فيديو الذكاء الاصطناعي')!
+  await request.patch(`/api/tasks/${third.id}`, { data: { status: '', progress: 0 } })
   const order = async () => (await tasksOf(request)).sort((a, b) => (a.position as number) - (b.position as number)).map((t) => t.title as string)
   const before = await order()
   // keyboard: the up arrow on item 3's grip makes it item 2

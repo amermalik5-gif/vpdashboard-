@@ -8,7 +8,7 @@ import { api } from '@/lib/api'
 import { useBoardCtx } from '@/lib/board'
 import { cn } from '@/lib/cn'
 import { toArabicDigits } from '@/lib/format'
-import { STATUS, isCancelled, isReady, itemNumbers, spreadBubbles, statusOf, statusRule } from '@/lib/schedule'
+import { STATUS, isCancelled, isDone, isReady, itemNumbers, spreadBubbles, statusOf, statusRule } from '@/lib/schedule'
 import type { Task } from '@/lib/types'
 
 /* plot geometry (SVG units). RTL: urgency grows toward the LEFT, priority toward the top. */
@@ -53,7 +53,9 @@ export function Matrix() {
   const byId = useMemo(() => new Map(all.map((t) => [t.id, t])), [all])
   // «ملغاة»: dropped for good, so no bubble (it keeps its number in the list beside the matrix,
   // and the table has it behind its filter)
-  const tasks = useMemo(() => all.filter((t) => !(t.parentId && byId.has(t.parentId)) && !isCancelled(t)), [all, byId])
+  // complete and cancelled items aren't on the matrix (14 Dec 2026), nor in the list beside it; a part
+  // whose main item is off the matrix stands on its own
+  const tasks = useMemo(() => all.filter((t) => onMatrix(t) && !isPartOnMatrix(t, byId)), [all, byId])
   const partCount = useMemo(() => {
     const m = new Map<string, number>()
     for (const t of all) if (t.parentId && byId.has(t.parentId)) m.set(t.parentId, (m.get(t.parentId) ?? 0) + 1)
@@ -197,7 +199,7 @@ export function Matrix() {
     )
   }
 
-  const counts = (id: string) => all.filter((t) => t.label === id).length
+  const counts = (id: string) => all.filter((t) => t.label === id && onMatrix(t)).length
 
   return (
     <Card padding="none" className="min-w-0 p-4 md:p-6">
@@ -302,7 +304,7 @@ export function Matrix() {
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-fg-secondary">
-        {(Object.keys(STATUS) as (keyof typeof STATUS)[]).filter((k) => k !== 'cancelled' && k !== 'not-started').map((k) => (
+        {(Object.keys(STATUS) as (keyof typeof STATUS)[]).filter((k) => k !== 'cancelled' && k !== 'not-started' && k !== 'done').map((k) => (
           <span key={k} className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATUS[k].color }} />
             {STATUS[k].name}
@@ -312,7 +314,7 @@ export function Matrix() {
           <ReadyStar size={12} />
           جاهز للإطلاق
         </span>
-        <p className="w-full text-fg-tertiary">{statusRule()}</p>
+        <p className="w-full text-fg-tertiary">{statusRule()} البنود المكتملة والملغاة لا تظهر هنا، وتجدها في الجدول.</p>
       </div>
     </Card>
   )
@@ -322,19 +324,25 @@ export function Matrix() {
  * The key beside the matrix: every item by its number. Dragging the grip (or the arrow keys on
  * it) moves the item; the numbers in the list, the bubbles and the table follow.
  */
+/** On the matrix: not complete, not cancelled (they stay in the table, behind its filter). */
+const onMatrix = (t: Task) => !isDone(t) && !isCancelled(t)
+/** A part that sits with its main item, which is on the matrix. */
+const isPartOnMatrix = (t: Task, byId: Map<string, Task>) => !!t.parentId && byId.has(t.parentId) && onMatrix(byId.get(t.parentId)!)
+
 function KeyList({ tasks, numbers, hover, setHover }: { tasks: Task[]; numbers: Map<string, number>; hover: string | null; setHover: (id: string | null) => void }) {
   const { openTask, run, patchLocal, canEditAll } = useBoardCtx()
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks])
   const sorted = useMemo(() => [...tasks].sort((a, b) => numbers.get(a.id)! - numbers.get(b.id)!), [tasks, numbers])
   // «جزء من»: parts sit under their main item and move with it; only main items are dragged
-  const isPart = (t: Task) => !!t.parentId && byId.has(t.parentId)
+  // complete and cancelled items are left out of the list; the numbers stay the board's
+  const isPart = (t: Task) => isPartOnMatrix(t, byId)
   const partsOf = useMemo(() => {
     const m = new Map<string, Task[]>()
-    for (const t of sorted) if (t.parentId && byId.has(t.parentId)) m.set(t.parentId, [...(m.get(t.parentId) ?? []), t])
+    for (const t of sorted) if (onMatrix(t) && isPartOnMatrix(t, byId)) m.set(t.parentId, [...(m.get(t.parentId) ?? []), t])
     return m
   }, [sorted, byId])
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const saved = useMemo(() => sorted.filter((t) => !isPart(t)).map((t) => t.id), [sorted, byId])
+  const saved = useMemo(() => sorted.filter((t) => onMatrix(t) && !isPart(t)).map((t) => t.id), [sorted, byId])
   const [order, setOrder] = useState(saved)
   const latest = useRef(order)
   latest.current = order
